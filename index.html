@@ -153,15 +153,17 @@ const PROJECTS = [
   { title:"Thin skin", file:"thin-skin.html", tag:"webgl · soap", year:"2026",
     note:"A soap film you can blow on", focus:[.5,.45], zoom:1.25 },
   { title:"Nothing lasts", file:"nothing-lasts.html", tag:"canvas · sand", year:"2026",
-    note:"Words made of sand", focus:[.5,.5], zoom:1.8 },
+    note:"Words made of sand", focus:[.5,.5], zoom:1 },
+  { title:"Loose thread", file:"loose-thread.html", tag:"canvas · yarn", year:"2026",
+    note:"A knitted swatch that is secretly one thread", focus:[.5,.4], zoom:1.3 },
 ];
 /* ========================================================== */
 
 /* LAYOUT : "lens"  = big titles, a live window chases your cursor
             "cards" = no titles-with-lens; every piece is its own live card in a grid
    CARD_COLS : cards per row on wide screens (2 → 2x2, 3 → one row of three). Auto-drops to 2 / 1 on small screens. */
-const LAYOUT="lens";
-const CARD_COLS=2;
+const LAYOUT="cards";
+const CARD_COLS=3;
 
 // on GitHub Pages "thin-skin.html" is also served as "/thin-skin", so show the clean link there
 // (local servers like Live Server don't do that, so locally keep .html)

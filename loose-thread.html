@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Loose thread</title>
+<meta name="claude:search" content="A hand-knitted striped swatch with one loose thread hanging from its corner. Grab the yarn and pull: the sweater unravels stitch by stitch, row by row, the same single thread piling up on the floor in a tangle you can drag through. The whole sweater is one continuous strand of yarn, and nothing is lost, only moved.">
+<style>
+/* IDEA: a knitted sweater that is secretly one single thread. Pull the loose end and it unravels row by row, the yarn piling on the floor, conserving every centimetre. */
+:root{--bg:#1f2d29;--cream:#eadfc4;--rust:#c2502f;--mustard:#dba22e}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--cream);overscroll-behavior:none}
+body{font-family:Georgia,"Iowan Old Style","Palatino Linotype",serif;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+canvas.held{cursor:grabbing}
+.ui{position:fixed;z-index:3;font-size:13px;letter-spacing:.04em}
+a.back{top:16px;left:18px;color:var(--cream);text-decoration:none;font-style:italic;padding:4px 0;border-bottom:1px solid var(--rust);opacity:.85;transition:opacity .3s,letter-spacing .3s}
+a.back:hover{opacity:1;letter-spacing:.09em}
+.btns{top:14px;right:16px;display:flex;gap:8px}
+.btns button{font:italic 13px Georgia,serif;color:var(--cream);background:transparent;border:1px solid rgba(234,223,196,.35);border-radius:99px;padding:5px 13px;cursor:pointer;transition:background .25s,border-color .25s}
+.btns button:hover{background:rgba(234,223,196,.12);border-color:var(--cream)}
+#hint{left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 8px);text-align:center;font-style:italic;opacity:.0;transition:opacity 1.6s;pointer-events:none;color:var(--cream)}
+#hint.on{opacity:.6}
+#done{left:0;right:0;top:42%;text-align:center;pointer-events:none;opacity:0;transition:opacity 1.8s;font-size:clamp(22px,3.6vw,44px);font-style:italic;line-height:1.25;text-shadow:0 2px 12px rgba(0,0,0,.5)}
+#done small{display:block;font-size:.4em;letter-spacing:.14em;text-transform:uppercase;opacity:.7;margin-top:.9em;font-style:normal;font-family:ui-monospace,Menlo,monospace}
+#done.on{opacity:1}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<a class="ui back" href="index.html">← back</a>
+<div class="ui btns"><button id="re">re-knit</button><button id="snd">sound on</button></div>
+<div class="ui" id="hint">pull the loose thread</div>
+<div class="ui" id="done">it was one thread, all along.<small>press re-knit</small></div>
+<script>
+(()=>{
+const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+const hint=document.getElementById('hint'), doneEl=document.getElementById('done');
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/* palette: three yarns on dark felt */
+const pal=[
+  {m:'#c2502f',d:'#6a2412',l:'#ee8c68'},   // rust
+  {m:'#eadfc4',d:'#8d8266',l:'#fffaea'},   // cream
+  {m:'#dba22e',d:'#855a0e',l:'#f8d37a'}    // mustard
+];
+/* a picture is knitted into the colours: x runs 0..2 (the swatch is twice as wide as tall), y runs 0..1 */
+function tri(px,py,ax,ay,bx,by,cx,cy){const d=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy);
+  const u=((by-cy)*(px-cx)+(cx-bx)*(py-cy))/d,v=((cy-ay)*(px-cx)+(ax-cx)*(py-cy))/d;return u>=0&&v>=0&&u+v<=1;}
+const PICS=[
+  {name:'a cat',f:(x,y)=>{
+    const E=(cx,cy,rx,ry)=>((x-cx)/rx)**2+((y-cy)/ry)**2<1;
+    if(E(.88,.55,.018,.08)||E(1.12,.55,.018,.08))return 0;
+    if(E(.88,.55,.08,.1)||E(1.12,.55,.08,.1))return 2;
+    if(E(1,.7,.06,.04))return 2;
+    if(E(1,.6,.52,.38)||tri(x,y,.55,.4,.6,.04,.9,.22)||tri(x,y,1.45,.4,1.4,.04,1.1,.22))return 1;
+    return 0;}},
+  {name:'a heart',f:(x,y)=>{
+    const X=(x-1)*2.1,Y=(.58-y)*2.5+.1,a=X*X+Y*Y-1;
+    if(a*a*a-X*X*Y*Y*Y<0)return(((x-.74)/.08)**2+((y-.32)/.07)**2<1)?2:0;
+    return 1;}},
+  {name:'a star',f:(x,y)=>{
+    const dx=x-1,dy=y-.54,d=Math.hypot(dx,dy),P=Math.PI*2/5,Ro=.46,Ri=.19;
+    if(d<.07)return 1;
+    let t=(((Math.atan2(dy,dx)+Math.PI/2)%P)+P)%P;if(t>P/2)t=P-t;
+    const px=d*Math.cos(t),py=d*Math.sin(t),ax=Ro,bx=Ri*Math.cos(P/2),by=Ri*Math.sin(P/2);
+    return ((bx-ax)*py-by*(px-ax))>=0?2:0;}},
+  {name:'a moon',f:(x,y)=>{
+    const C=(cx,cy,r)=>(x-cx)**2+(y-cy)**2<r*r;
+    if(C(1,.5,.4)&&!C(1.17,.42,.33))return 1;
+    if(C(.45,.25,.035)||C(1.6,.3,.035)||C(1.58,.75,.035)||C(.5,.72,.035)||C(1.35,.12,.025)||C(.3,.5,.025))return 2;
+    return 0;}},
+  {name:'a fish',f:(x,y)=>{
+    const E=(cx,cy,rx,ry)=>((x-cx)/rx)**2+((y-cy)/ry)**2<1;
+    if(E(.6,.44,.045,.07))return 1;
+    if(E(.3,.3,.045,.07)||E(.2,.14,.03,.05))return 1;
+    if(E(.95,.5,.5,.26)){return(Math.abs(x-.95)<.04||Math.abs(x-1.1)<.04)&&Math.abs(y-.5)<.2?0:2;}
+    if(tri(x,y,1.4,.5,1.8,.2,1.8,.8))return 2;
+    return 0;}},
+  {name:'a mushroom',f:(x,y)=>{
+    const C=(cx,cy,r)=>(x-cx)**2+(y-cy)**2<r*r;
+    if(y>.88)return 0;
+    if(y<.55&&((x-1)/.55)**2+((y-.55)/.42)**2<1){return(C(.75,.38,.08)||C(1.18,.3,.07)||C(1.22,.46,.05)||C(.92,.2,.05))?1:0;}
+    if(Math.abs(x-1)<.14&&y>=.55)return 2;
+    return 1;}},
+  {name:'a house',f:(x,y)=>{
+    if(x>.93&&x<1.07&&y>.68&&y<.92)return 0;
+    if((x>.68&&x<.82&&y>.58&&y<.72)||(x>1.18&&x<1.32&&y>.58&&y<.72))return 1;
+    if(x>.62&&x<1.38&&y>.5&&y<.92)return 2;
+    if(x>1.2&&x<1.32&&y>.12&&y<.34)return 0;
+    if(tri(x,y,.48,.52,1,.1,1.52,.52))return 0;
+    return y>.92?0:1;}},
+  {name:'a flower',f:(x,y)=>{
+    const C=(cx,cy,r)=>(x-cx)**2+(y-cy)**2<r*r;
+    if(C(1,.4,.085))return 0;
+    for(let k=0;k<5;k++){const a=-Math.PI/2+k*Math.PI*2/5;if(C(1+.25*Math.cos(a),.42+.25*Math.sin(a),.115))return 2;}
+    if(Math.abs(x-1)<.035&&y>.55)return 0;
+    if(((x-1.13)/.12)**2+((y-.8)/.05)**2<1||((x-.87)/.12)**2+((y-.7)/.05)**2<1)return 0;
+    return 1;}},
+  {name:'a ghost',f:(x,y)=>{
+    const E=(cx,cy,rx,ry)=>((x-cx)/rx)**2+((y-cy)/ry)**2<1;
+    if(E(.88,.42,.04,.075)||E(1.12,.42,.04,.075)||E(1,.6,.05,.065))return 0;
+    const bottom=.82+.05*Math.cos((x-.7)*Math.PI*2/.2);
+    if(Math.abs(x-1)<.3&&y>=.42&&y<bottom)return 1;
+    if(y<.42&&((x-1)/.3)**2+((y-.42)/.34)**2<1)return 1;
+    return 0;}}
+];
+let picIdx=Math.floor(Math.random()*PICS.length),pic=null,flaw={c:5,r:4,trig:false,LP:1};
+function buildPic(){
+  pic=new Uint8Array(cols*R);const f=PICS[picIdx%PICS.length].f;
+  for(let i=0;i<R;i++)for(let c=0;c<cols;c++)pic[i*cols+c]=f((c+.5)/cols*2,(i+.5)/R);
+}
+const stitchCol=(i,c)=>pic[i*cols+c];
+function newFlaw(){flaw={c:4+Math.floor(Math.random()*(cols-8)),r:3+Math.floor(Math.random()*4),trig:false,LP:1};}
+const laddered=(i,c)=>flaw.trig&&c===flaw.c&&i>=flaw.r&&i<flaw.r+Math.floor(flaw.LP);
+
+let W,H,dpr,cols,R=20,w,rowH,fx,fy,fw,fh,floorY,seg,T,rowYarn,total;
+let bg,strips=[],M;
+// rope arrays; index 0 = free end, index n-1 = anchor in the fabric
+let X,Y,PX,PY,C,n,N0=12,cap,anchored=true;
+let flawGrab=false,moved=0,hintMode=0,hintUntil=0,doneSet=false;
+let grab=-1,ptr={x:0,y:0,down:false},ox=0,oy=0,vox=0,voy=0,time=0,lastStitch=0,doneT=0,reknit=false;
+let gridHead,gridNext,gw,gh;
+const CELL=9;
+
+function layout(){
+  dpr=Math.min(devicePixelRatio||1,2);
+  W=innerWidth;H=innerHeight;
+  cv.width=W*dpr;cv.height=H*dpr;
+  cols=W<620?16:30;
+  w=Math.min(W*(W<620?.8:.6)/cols,(H*.46)/(R*.75));
+  rowH=w*.75;
+  fw=cols*w;fh=R*rowH;fx=(W-fw)/2;fy=Math.max(58,H*.09);
+  floorY=H-Math.max(26,H*.035);
+  seg=Math.min(7,Math.max(4.5,w*.25));
+  T=Math.min(6,Math.max(3.6,w*.2));
+  rowYarn=fw;total=R*rowYarn;
+  cap=Math.ceil(total/seg)+N0+40;
+  X=new Float32Array(cap);Y=new Float32Array(cap);PX=new Float32Array(cap);PY=new Float32Array(cap);C=new Uint8Array(cap);
+  gridNext=new Int32Array(cap);gw=Math.ceil(W/CELL)+2;gh=Math.ceil(H/CELL)+2;gridHead=new Int32Array(gw*gh);
+  buildPic();newFlaw();buildBg();buildStrips();resetRope();
+}
+
+function buildBg(){
+  bg=document.createElement('canvas');bg.width=W*dpr;bg.height=H*dpr;
+  const g=bg.getContext('2d');g.scale(dpr,dpr);
+  g.fillStyle='#1f2d29';g.fillRect(0,0,W,H);
+  const rg=g.createRadialGradient(W/2,H*.35,50,W/2,H*.4,Math.max(W,H)*.75);
+  rg.addColorStop(0,'rgba(70,95,84,.35)');rg.addColorStop(1,'rgba(0,0,0,.35)');
+  g.fillStyle=rg;g.fillRect(0,0,W,H);
+  // floor
+  g.fillStyle='#2a3b36';g.fillRect(0,floorY,W,H-floorY);
+  g.fillStyle='rgba(0,0,0,.35)';g.fillRect(0,floorY,W,2);
+  // felt grain
+  for(let k=0;k<W*H/60;k++){
+    g.fillStyle=Math.random()<.5?'rgba(255,255,255,.035)':'rgba(0,0,0,.08)';
+    g.fillRect(Math.random()*W,Math.random()*H,1.2,1.2);
+  }
+}
+
+function drawRow(g,i,c0,c1){
+  const y0=fy+i*rowH,lw=w*.46;
+  g.lineCap='round';g.lineJoin='round';
+  for(let k=0;k<3;k++){
+    const m=pal[k];
+    const legs=(dx,dy)=>{g.beginPath();let any=false;for(let c=c0;c<c1;c++){
+      if(stitchCol(i,c)!==k||laddered(i,c)||(!flaw.trig&&i===flaw.r&&c===flaw.c))continue;any=true;
+      const x0=fx+c*w+dx;
+      g.moveTo(x0+w*.1,y0+dy);g.quadraticCurveTo(x0+w*.3,y0+rowH*.6+dy,x0+w*.5,y0+rowH+dy);
+      g.moveTo(x0+w*.9,y0+dy);g.quadraticCurveTo(x0+w*.7,y0+rowH*.6+dy,x0+w*.5,y0+rowH+dy);}return any};
+    if(legs(0,0)){g.strokeStyle=m.d;g.lineWidth=lw+2.6;g.stroke();
+      legs(0,0);g.strokeStyle=m.m;g.lineWidth=lw;g.stroke();
+      legs(-w*.03,-rowH*.03);g.strokeStyle=m.l;g.lineWidth=lw*.22;g.globalAlpha=.7;g.stroke();g.globalAlpha=1;}
+  }
+  // the ladder: where a column has run, only the bare rungs of the row's yarn cross the gap
+  if(flaw.trig&&flaw.c>=c0&&flaw.c<c1&&laddered(i,flaw.c)){
+    const m=pal[stitchCol(i,flaw.c)],x0=fx+flaw.c*w,yy=y0+rowH*.55;
+    g.beginPath();g.moveTo(x0-1,yy);g.quadraticCurveTo(x0+w*.5,yy+rowH*.3,x0+w+1,yy);
+    g.strokeStyle=m.d;g.lineWidth=lw*.34+2;g.stroke();g.strokeStyle=m.m;g.lineWidth=lw*.34;g.stroke();
+  }
+  // the dropped stitch: a loop hanging loose
+  if(!flaw.trig&&flaw.r===i&&flaw.c>=c0&&flaw.c<c1){
+    const m=pal[stitchCol(i,flaw.c)],cx=fx+(flaw.c+.5)*w,cy=y0+rowH*.5;
+    g.fillStyle='rgba(0,0,0,.55)';g.beginPath();g.ellipse(cx,cy,w*.4,rowH*.5,0,0,7);g.fill();
+    g.beginPath();g.ellipse(cx,cy+rowH*.1,w*.3,rowH*.42,0,0,7);
+    g.strokeStyle=m.d;g.lineWidth=lw*.5+2.4;g.stroke();g.strokeStyle=m.m;g.lineWidth=lw*.5;g.stroke();
+    g.strokeStyle=m.l;g.lineWidth=lw*.12;g.stroke();
+  }
+}
+
+function rebuildRow(i){
+  const s=strips[i];if(!s)return;const g=s.getContext('2d');
+  g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,s.width,s.height);
+  g.setTransform(dpr,0,0,dpr,0,-(fy+i*rowH-M)*dpr);drawRow(g,i,0,cols);
+}
+
+function buildStrips(){
+  M=Math.ceil(w*.4);strips=[];
+  for(let i=0;i<R;i++){
+    const s=document.createElement('canvas');s.width=Math.ceil(W*dpr);s.height=Math.ceil((rowH+2*M)*dpr);
+    const g=s.getContext('2d');g.setTransform(dpr,0,0,dpr,0,-(fy+i*rowH-M)*dpr);
+    drawRow(g,i,0,cols);strips.push(s);
+  }
+}
+
+function pathPos(s){
+  let j=Math.floor(s/rowYarn),t;
+  if(j>=R){j=R-1;t=1}else t=(s-j*rowYarn)/rowYarn;
+  const i=R-1-j;
+  const x=(i%2)?fx+t*fw:fx+fw-t*fw;
+  const c=Math.min(cols-1,Math.floor(t*cols)),col=(i%2)?c:cols-1-c;
+  return [x+ox,fy+i*rowH+rowH*.55+oy,i,col];
+}
+
+function resetRope(){
+  n=N0;anchored=true;grab=-1;ox=oy=vox=voy=0;doneT=0;reknit=false;lastStitch=0;
+  doneEl.classList.remove('on');
+  const [ax,ay]=pathPos(0);
+  for(let k=0;k<n;k++){
+    const d=n-1-k;
+    X[k]=PX[k]=ax+Math.sin(d*.5)*d*.9;Y[k]=PY[k]=ay+d*seg;C[k]=stitchCol(R-1,0);
+  }
+}
+
+/* ---------- audio ---------- */
+let ac=null,noiseBuf=null,muted=false,lastTick=0;
+const sndBtn=document.getElementById('snd');
+function initAudio(){
+  if(ac)return;
+  try{ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){return}
+  noiseBuf=ac.createBuffer(1,ac.sampleRate*.05,ac.sampleRate);
+  const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+}
+function tick(v,f0){
+  if(!ac||muted)return;
+  const t=ac.currentTime;if(t-lastTick<.02)return;lastTick=t;
+  const s=ac.createBufferSource();s.buffer=noiseBuf;
+  const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=f0||(1400+Math.random()*2200);f.Q.value=5;
+  const g=ac.createGain();g.gain.setValueAtTime(Math.min(.09,.02+v*.05),t);g.gain.exponentialRampToValueAtTime(.0001,t+.035);
+  s.connect(f);f.connect(g);g.connect(ac.destination);s.start(t);
+}
+sndBtn.onclick=()=>{muted=!muted;sndBtn.textContent=muted?'sound off':'sound on';initAudio();};
+
+/* ---------- physics ---------- */
+function release(k,speed){
+  for(let q=0;q<k&&anchored&&n<cap;q++){
+    const s=(n-N0+1)*seg;
+    if(s>=total){anchored=false;break;}
+    const [ax,ay,i,cc]=pathPos(s);
+    X[n]=PX[n]=ax;Y[n]=PY[n]=ay;C[n]=stitchCol(i,cc);n++;
+    const st=Math.floor(s/w);
+    if(st!==lastStitch){lastStitch=st;tick(speed);}
+  }
+}
+
+function step(dt){
+  const last=n-1,gdt=1500*dt*dt;
+  const wind=reduce?0:55*dt*dt;
+  for(let i=0;i<n;i++){
+    if(i===grab||(anchored&&i===last))continue;
+    const vx=(X[i]-PX[i])*.995,vy=(Y[i]-PY[i])*.995;
+    PX[i]=X[i];PY[i]=Y[i];
+    X[i]+=vx+(Y[i]<floorY-30?wind*Math.sin(time*.8+Y[i]*.015+i*.02):0);
+    Y[i]+=vy+gdt;
+  }
+  if(grab>=0){
+    const ox0=X[grab],oy0=Y[grab];
+    X[grab]+=(ptr.x-X[grab])*.55;Y[grab]+=(ptr.y-Y[grab])*.55;
+    PX[grab]=ox0;PY[grab]=oy0;
+  }
+  if(anchored){
+    const [ax,ay]=pathPos((n-N0)*seg);
+    X[last]=PX[last]=ax;Y[last]=PY[last]=ay;
+  }
+}
+
+function pull(){
+  // tension: how far is the held point from the fabric vs. the yarn length between them
+  let tx=0,ty=0;
+  if(grab>=0&&anchored&&grab<n-1){
+    const last=n-1,[ax,ay]=pathPos((n-N0)*seg);
+    const dx=X[grab]-ax,dy=Y[grab]-ay,D=Math.hypot(dx,dy),L=(last-grab)*seg;
+    const slack=D-L;
+    if(slack>0){const m=Math.min(slack,40)*.42;tx=dx/(D||1)*m;ty=dy/(D||1)*m;}
+    if(slack>4){
+      const k=Math.min(10,1+Math.floor((slack-4)/seg));
+      release(k,Math.min(1,slack/60));
+      vox+=dx/(D||1)*14*k;voy+=dy/(D||1)*14*k;
+    }
+  }
+  if(flawGrab){const [fpx,fpy]=flawPos(),dx=ptr.x-fpx,dy=ptr.y-fpy,d=Math.hypot(dx,dy)||1,m=Math.min(d,40)*.3;tx=dx/d*m;ty=dy/d*m;}
+  if(!reduce){
+    vox+=((tx-ox)*190-vox*13)*(1/60);voy+=((ty-oy)*190-voy*13)*(1/60);
+    ox+=vox/60;oy+=voy/60;
+  }
+}
+
+function solve(iters){
+  const last=n-1;
+  for(let it=0;it<iters;it++){
+    const fwd=it%2===0;
+    for(let q=0;q<n-1;q++){
+      const i=fwd?q:n-2-q,j=i+1;
+      const dx=X[j]-X[i],dy=Y[j]-Y[i],d=Math.hypot(dx,dy);
+      if(d<1e-4)continue;
+      const diff=(d-seg)/d;
+      const wi=(i===grab)?0:1,wj=(j===grab||(anchored&&j===last))?0:1;
+      const sum=wi+wj;if(!sum)continue;
+      const cx=dx*diff/sum,cy=dy*diff/sum;
+      X[i]+=cx*wi;Y[i]+=cy*wi;X[j]-=cx*wj;Y[j]-=cy*wj;
+    }
+  }
+}
+
+function collide(){
+  const last=n-1,half=T*.5;
+  for(let i=0;i<n;i++){
+    if(anchored&&i===last)continue;
+    if(Y[i]>floorY-half){const vx=X[i]-PX[i];Y[i]=floorY-half;PY[i]=Y[i];PX[i]=X[i]-vx*.55;}
+    if(X[i]<4){X[i]=4}else if(X[i]>W-4){X[i]=W-4}
+  }
+  // yarn against yarn: spatial hash so the pile actually piles
+  gridHead.fill(-1);
+  for(let i=0;i<n;i++){
+    const cx=Math.min(gw-1,Math.max(0,(X[i]/CELL)|0)),cy=Math.min(gh-1,Math.max(0,(Y[i]/CELL)|0)),c=cy*gw+cx;
+    gridNext[i]=gridHead[c];gridHead[c]=i;
+  }
+  const md=T*1.02,md2=md*md;
+  for(let i=0;i<n;i++){
+    const cx=Math.min(gw-2,Math.max(1,(X[i]/CELL)|0)),cy=Math.min(gh-2,Math.max(1,(Y[i]/CELL)|0));
+    for(let oy2=-1;oy2<=1;oy2++)for(let ox2=-1;ox2<=1;ox2++){
+      for(let j=gridHead[(cy+oy2)*gw+cx+ox2];j>=0;j=gridNext[j]){
+        if(j-i<3)continue;
+        const dx=X[j]-X[i],dy=Y[j]-Y[i],d2=dx*dx+dy*dy;
+        if(d2>=md2||d2<1e-6)continue;
+        const d=Math.sqrt(d2),k=(md-d)/d*.5;
+        const pi=(i===grab||(anchored&&i===last))?0:1,pj=(j===grab||(anchored&&j===last))?0:1;
+        const s=pi+pj;if(!s)continue;
+        const ax=dx*k/s*2*.5,ay=dy*k/s*2*.5;
+        X[i]-=ax*pi;Y[i]-=ay*pi;X[j]+=ax*pj;Y[j]+=ay*pj;
+      }
+    }
+  }
+}
+
+function doReknit(){
+  for(let q=0;q<6&&n>N0;q++){
+    n--;if(grab>=n-1)grab=-1;
+  }
+  anchored=true;
+  if(n<=N0){reknit=false;hintMode=0;hint.textContent='pull the loose thread';
+    if(flaw.trig){newFlaw();buildStrips();}}   // a re-knit mends the ladder
+}
+
+/* ---------- drawing ---------- */
+function drawNeedle(){
+  const y=fy-w*.3,x0=fx-w*1.5,x1=fx+fw+w*1.8;
+  ctx.lineCap='round';
+  ctx.strokeStyle='#4a2f1b';ctx.lineWidth=w*.3;ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke();
+  ctx.strokeStyle='#b98550';ctx.lineWidth=w*.2;ctx.beginPath();ctx.moveTo(x0,y-1);ctx.lineTo(x1,y-1);ctx.stroke();
+  ctx.strokeStyle='#e0b57c';ctx.lineWidth=w*.05;ctx.beginPath();ctx.moveTo(x0,y-w*.05);ctx.lineTo(x1,y-w*.05);ctx.stroke();
+  ctx.fillStyle='#4a2f1b';ctx.beginPath();ctx.arc(x0-2,y,w*.26,0,7);ctx.fill();
+  ctx.fillStyle='#b98550';ctx.beginPath();ctx.arc(x0-2,y-1,w*.2,0,7);ctx.fill();
+}
+
+function drawFabric(){
+  const s=(n-N0)*seg;
+  ctx.save();ctx.translate(ox,oy);
+  // soft shadow under the swatch
+  let rows=R;
+  if(s>=total){rows=0}
+  else{
+    const j=Math.floor(s/rowYarn),t=(s-j*rowYarn)/rowYarn,i=R-1-j;
+    rows=i;
+    const k=Math.ceil((1-t)*cols);
+    if(i%2)drawRow(ctx,i,cols-k,cols);else drawRow(ctx,i,0,k);
+  }
+  if(rows>0){ctx.fillStyle='rgba(0,0,0,.22)';ctx.fillRect(fx+6,fy+6,fw,rows*rowH);}
+  for(let i=0;i<rows;i++)ctx.drawImage(strips[i],0,0,strips[i].width,strips[i].height,0,fy+i*rowH-M,W,rowH+2*M);
+  if(!flaw.trig&&flaw.r<rows&&!reduce){
+    const ph=(time*.55)%1,cx=fx+(flaw.c+.5)*w,cy=fy+flaw.r*rowH+rowH*.5;
+    ctx.strokeStyle='rgba(255,247,224,'+(.55*(1-ph)).toFixed(3)+')';ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.ellipse(cx,cy,w*(.5+ph*.9),rowH*(.6+ph*.9),0,0,7);ctx.stroke();
+  }
+  ctx.restore();
+  ctx.save();ctx.translate(ox,oy*.6);drawNeedle();ctx.restore();
+}
+
+function drawRope(){
+  ctx.lineCap='round';ctx.lineJoin='round';
+  const pass=(style,lw,dash)=>{
+    ctx.strokeStyle=style;ctx.lineWidth=lw;ctx.setLineDash(dash||[]);
+  };
+  for(let p=0;p<3;p++){
+    let i=0;
+    while(i<n){
+      const col=C[i];let j=i;
+      ctx.beginPath();ctx.moveTo(X[i],Y[i]);
+      while(j+1<n&&C[j+1]===col){j++;ctx.lineTo(X[j],Y[j]);}
+      if(j+1<n)ctx.lineTo(X[j+1],Y[j+1]);
+      const m=pal[col];
+      if(p===0)pass(m.d,T+2.4);
+      else if(p===1)pass(m.m,T);
+      else pass(m.l,Math.max(1,T*.28),[2.2,3.6]);
+      if(p===2)ctx.lineDashOffset=0;
+      ctx.stroke();
+      i=j+1;
+    }
+  }
+  ctx.setLineDash([]);
+  // frayed tip
+  const m=pal[C[0]];ctx.strokeStyle=m.m;ctx.lineWidth=1;
+  ctx.beginPath();
+  for(let k=0;k<5;k++){const a=(k-2)*.5+Math.atan2(Y[0]-Y[1],X[0]-X[1]);
+    ctx.moveTo(X[0],Y[0]);ctx.lineTo(X[0]+Math.cos(a)*T*1.3,Y[0]+Math.sin(a)*T*1.3);}
+  ctx.stroke();
+}
+
+/* ---------- the dropped stitch ---------- */
+const curRow=()=>{const s=(n-N0)*seg;return s>=total?-1:R-1-Math.floor(s/rowYarn);};
+const flawPos=()=>[fx+(flaw.c+.5)*w+ox,fy+flaw.r*rowH+rowH*.5+oy];
+function triggerLadder(){
+  flaw.trig=true;flaw.LP=1;rebuildRow(flaw.r);tick(.9,520);
+  hintMode=3;hint.classList.remove('on');
+}
+function stepLadder(dt){
+  if(!flaw.trig)return;
+  const max=R-flaw.r;if(flaw.LP>=max)return;
+  const before=Math.floor(flaw.LP);
+  flaw.LP=Math.min(max,flaw.LP+dt*(6+flaw.LP*1.3));
+  for(let k=before;k<Math.floor(flaw.LP);k++){
+    rebuildRow(flaw.r+k);tick(.7,420+k*70);
+    if(!reduce){voy+=7;vox+=(Math.random()-.5)*14;}
+  }
+}
+
+/* ---------- input ---------- */
+function nearest(x,y,rad){
+  let b=-1,bd=rad*rad;
+  for(let i=0;i<n-1;i++){const dx=X[i]-x,dy=Y[i]-y,d=dx*dx+dy*dy;if(d<bd){bd=d;b=i;}}
+  return b;
+}
+cv.addEventListener('pointerdown',e=>{
+  initAudio();if(ac&&ac.state==='suspended')ac.resume();
+  ptr.x=e.clientX;ptr.y=e.clientY;ptr.down=true;
+  const touch=e.pointerType==='touch';
+  const g=nearest(ptr.x,ptr.y,touch?80:52);
+  if(!flaw.trig&&flaw.r<curRow()){
+    const [fpx,fpy]=flawPos();
+    const gd=g>=0?Math.hypot(X[g]-ptr.x,Y[g]-ptr.y):1e9;
+    if(Math.hypot(fpx-ptr.x,fpy-ptr.y)<w*1.2+(touch?16:4)&&gd>34){
+      flawGrab=true;moved=0;cv.classList.add('held');hint.classList.remove('on');hintMode=Math.max(hintMode,3);
+      try{cv.setPointerCapture(e.pointerId)}catch(_){}
+      return;
+    }
+  }
+  if(g>=0){grab=g;cv.classList.add('held');hint.classList.remove('on');reknit=false;}
+  try{cv.setPointerCapture(e.pointerId)}catch(_){}
+});
+cv.addEventListener('pointermove',e=>{
+  if(flawGrab){moved+=Math.hypot(e.clientX-ptr.x,e.clientY-ptr.y);if(moved>14){flawGrab=false;triggerLadder();}}
+  ptr.x=e.clientX;ptr.y=e.clientY;});
+const up=()=>{ptr.down=false;grab=-1;flawGrab=false;cv.classList.remove('held');};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+function startReknit(){
+  grab=-1;flawGrab=false;
+  if(curRow()<0){picIdx=(picIdx+1+Math.floor(Math.random()*(PICS.length-1)))%PICS.length;buildPic();newFlaw();buildStrips();}   // nothing visible: safe to swap the picture
+  reknit=true;doneEl.classList.remove('on');doneT=0;doneSet=false;
+}
+document.getElementById('re').onclick=startReknit;
+addEventListener('keydown',e=>{if(e.key==='r'||e.key==='R')startReknit();});
+
+let rto;addEventListener('resize',()=>{clearTimeout(rto);rto=setTimeout(layout,150);});
+
+/* ---------- loop ---------- */
+let prev=performance.now(),acc=0,hintT=0;
+function frame(now){
+  const dt=Math.min(.05,(now-prev)/1000);prev=now;time+=dt;acc+=dt;
+  let steps=0;
+  while(acc>=1/120&&steps<4){
+    acc-=1/120;steps++;
+    if(reknit)doReknit();
+    step(1/120);pull();solve(8);collide();solve(2);
+  }
+  if(acc>1/30)acc=0;
+  // idle hint
+  stepLadder(dt);
+  const sNow=(n-N0)*seg;
+  if(hintMode===0){
+    if(grab<0&&time>1.4&&!reknit)hint.classList.add('on');
+    if(n-N0>=8){hint.classList.remove('on');hintMode=1;}
+  }else if(hintMode===1&&sNow>2.5*rowYarn&&!flaw.trig&&flaw.r<curRow()&&grab<0){
+    hint.textContent='a stitch is working loose, up there';hint.classList.add('on');hintMode=2;hintUntil=time+8;
+  }else if(hintMode===2&&(time>hintUntil||flaw.trig||grab>=0)){hint.classList.remove('on');hintMode=3;}
+  if(!anchored&&!reknit){doneT+=dt;
+    if(doneT>1.6){
+      if(!doneSet){doneEl.innerHTML='that was '+PICS[picIdx%PICS.length].name+'.<br>one thread, all along.<small>press re-knit</small>';doneSet=true;}
+      doneEl.classList.add('on');}}
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.drawImage(bg,0,0,W,H);
+  drawFabric();drawRope();
+  requestAnimationFrame(frame);
+}
+layout();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
