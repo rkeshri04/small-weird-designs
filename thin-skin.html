@@ -247,14 +247,19 @@ function growHoles(){
 
 /* ---------------- sound: everything tied to the physics ---------------- */
 let ac=null,master,noiseBuf,stirG,stirF,muted=false,lastPop=0;
+try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(_){}
+function kickAudio(){if(ac&&ac.state!=='running'){try{const p=ac.resume();if(p&&p.catch)p.catch(()=>{})}catch(_){}}}
+['pointerup','touchend','click','keydown'].forEach(n=>addEventListener(n,()=>audioInit(),{passive:true}));
+addEventListener('visibilitychange',()=>{if(!document.hidden)kickAudio()});
 function audioInit(){
-  if(ac){if(ac.state==='suspended')ac.resume();return}
+  if(ac){kickAudio();return}
   const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
-  ac=new AC();master=ac.createGain();master.gain.value=muted?0:.55;master.connect(ac.destination);
+  ac=new AC();ac.onstatechange=()=>{if(ac.state==='interrupted'||ac.state==='suspended')setTimeout(kickAudio,200)};kickAudio();master=ac.createGain();master.gain.value=muted?0:.55;master.connect(ac.destination);
   noiseBuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
   const s=ac.createBufferSource();s.buffer=noiseBuf;s.loop=true;
   stirF=ac.createBiquadFilter();stirF.type='bandpass';stirF.frequency.value=500;stirF.Q.value=.9;
   stirG=ac.createGain();stirG.gain.value=0;s.connect(stirF);stirF.connect(stirG);stirG.connect(master);s.start();
+  const kb=ac.createBufferSource();kb.buffer=ac.createBuffer(1,1,22050);kb.connect(ac.destination);kb.start(0);
 }
 function popSound(size){
   if(!ac||muted)return;const now=performance.now();if(now-lastPop<70)return;lastPop=now;
@@ -285,21 +290,27 @@ cv.addEventListener('pointerdown',e=>{
   try{cv.setPointerCapture(e.pointerId)}catch(_){}
 });
 cv.addEventListener('pointermove',e=>{
-  const nx=e.clientX,ny=e.clientY;
-  if(ptr.has&&(ptr.down||e.pointerType==='mouse')){
-    const k=ptr.down?1:.3;stirSeg(ptr.x,ptr.y,nx,ny,k);
-    const d=Math.hypot(nx-ptr.x,ny-ptr.y);
-    if(ptr.down){ptr.travel+=d;if(ptr.travel>12)ptr.drag=true}
-    ptr.speed+=d*(ptr.down?1:.35);
+  // touch delivers fewer, bigger jumps than a mouse: use every coalesced sample so a swipe stirs like a cursor sweep
+  const evs=(e.getCoalescedEvents&&e.getCoalescedEvents())||[];if(!evs.length)evs.push(e);
+  for(const ev of evs){
+    const nx=ev.clientX,ny=ev.clientY;
+    if(ptr.has&&(ptr.down||e.pointerType==='mouse')){
+      const k=ptr.down?(e.pointerType==='mouse'?1:.8):.3;stirSeg(ptr.x,ptr.y,nx,ny,k);
+      const d=Math.hypot(nx-ptr.x,ny-ptr.y);
+      if(ptr.down){ptr.travel+=d;if(ptr.travel>12)ptr.drag=true}
+      ptr.speed+=d*(ptr.down?1:.35);
+    }
+    ptr.x=nx;ptr.y=ny;ptr.has=true;
   }
-  ptr.x=nx;ptr.y=ny;ptr.has=true;lastInput=performance.now();
+  lastInput=performance.now();
 });
 const up=e=>{
   if(!ptr.down)return;ptr.down=false;
   if(!ptr.drag&&performance.now()-ptr.t0<280){const [gx,gy]=toGrid(e.clientX,e.clientY);popAt(gx,gy,Math.max(2.2,gw/120),true);if(!reduce)shake=Math.min(7,shake+3)}
 };
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',()=>{ptr.down=false});
-cv.addEventListener('pointerleave',()=>{if(!ptr.down)ptr.has=false});
+cv.addEventListener('pointerleave',e=>{if(!ptr.down)ptr.has=false});
+cv.addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')ptr.has=false});
 const dirs={ArrowDown:[0,1],ArrowUp:[0,-1],ArrowLeft:[-1,0],ArrowRight:[1,0]};
 addEventListener('keydown',e=>{
   if(e.metaKey||e.ctrlKey||e.altKey)return;

@@ -110,12 +110,14 @@ let tm;inp.addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(()=>pour
 inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();rewind()}});
 addEventListener('keydown',e=>{if(document.activeElement!==inp&&e.key.length===1&&!e.metaKey&&!e.ctrlKey)inp.focus()});
 let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(init,250)});
-let ac,ng,on=false;const sb=document.getElementById('snd');
+let ac,ng,on=false;
+addEventListener('visibilitychange',()=>{if(!document.hidden&&on&&ac&&ac.state!=='running')ac.resume().catch(()=>{})});const sb=document.getElementById('snd');
 function wake(){}
 sb.addEventListener('click',()=>{try{
   if(!ac){ac=new AudioContext();const len=ac.sampleRate*2,b=ac.createBuffer(1,len,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
     const s=ac.createBufferSource();s.buffer=b;s.loop=true;const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=3400;f.Q.value=.5;ng=ac.createGain();ng.gain.value=0;s.connect(f).connect(ng).connect(ac.destination);s.start()}
-  on=!on;if(on)ac.resume();else ng.gain.setTargetAtTime(0,ac.currentTime,.05);sb.textContent=on?'sound on':'sound off';
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(_){}
+  on=!on;if(on){ac.resume().catch(()=>{});const kb=ac.createBufferSource();kb.buffer=ac.createBuffer(1,1,22050);kb.connect(ac.destination);kb.start(0)}else ng.gain.setTargetAtTime(0,ac.currentTime,.05);sb.textContent=on?'sound on':'sound off';
 }catch(e){sb.textContent='no sound here'}});
 init();requestAnimationFrame(step);
 }

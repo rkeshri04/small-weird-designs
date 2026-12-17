@@ -225,9 +225,14 @@ function resetRope(){
 /* ---------- audio ---------- */
 let ac=null,noiseBuf=null,muted=false,lastTick=0;
 const sndBtn=document.getElementById('snd');
+try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(_){}
+function kickAudio(){if(ac&&ac.state!=='running'){try{const p=ac.resume();if(p&&p.catch)p.catch(()=>{})}catch(_){}}}
+['pointerup','touchend','click','keydown'].forEach(n=>addEventListener(n,()=>initAudio(),{passive:true}));
+addEventListener('visibilitychange',()=>{if(!document.hidden)kickAudio()});
 function initAudio(){
-  if(ac)return;
+  if(ac){kickAudio();return}
   try{ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){return}
+  ac.onstatechange=()=>{if(ac.state==='interrupted'||ac.state==='suspended')setTimeout(kickAudio,200)};kickAudio();
   noiseBuf=ac.createBuffer(1,ac.sampleRate*.05,ac.sampleRate);
   const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
 }
@@ -441,7 +446,7 @@ function nearest(x,y,rad){
   return b;
 }
 cv.addEventListener('pointerdown',e=>{
-  initAudio();if(ac&&ac.state==='suspended')ac.resume();
+  initAudio();
   ptr.x=e.clientX;ptr.y=e.clientY;ptr.down=true;
   const touch=e.pointerType==='touch';
   const g=nearest(ptr.x,ptr.y,touch?80:52);

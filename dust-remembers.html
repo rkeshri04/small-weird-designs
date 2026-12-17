@@ -248,12 +248,17 @@ function renderDust(dt){
 
 /* ---------- audio ---------- */
 let AC,master,nbuf,wsrc,wf,wg,muted=false;
+try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(_){}
+function kick(){if(AC&&AC.state!=='running'){try{const p=AC.resume();if(p&&p.catch)p.catch(()=>{})}catch(_){}}}
+['pointerup','touchend','click','keydown'].forEach(n=>addEventListener(n,()=>audio(),{passive:true}));
+addEventListener('visibilitychange',()=>{if(!document.hidden)kick()});
 function audio(){
-  if(AC){if(AC.state==='suspended')AC.resume();return}
+  if(AC){kick();return}
   try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=muted?0:.7;master.connect(AC.destination);
     nbuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);const d=nbuf.getChannelData(0);let b=0;for(let i=0;i<d.length;i++){b=b*.85+(Math.random()*2-1)*.15;d[i]=b*3}
     wsrc=AC.createBufferSource();wsrc.buffer=nbuf;wsrc.loop=true;wf=AC.createBiquadFilter();wf.type='bandpass';wf.Q.value=.6;wf.frequency.value=1200;wg=AC.createGain();wg.gain.value=0;
-    wsrc.connect(wf);wf.connect(wg);wg.connect(master);wsrc.start()}catch(e){AC=null}
+    wsrc.connect(wf);wf.connect(wg);wg.connect(master);wsrc.start();
+    AC.onstatechange=()=>{if(AC.state==='interrupted'||AC.state==='suspended')setTimeout(kick,200)};kick()}catch(e){AC=null}
 }
 function puff(vol,dur,f0,f1){if(!AC)return;const s=AC.createBufferSource();s.buffer=nbuf;const f=AC.createBiquadFilter();f.type='lowpass';const g=AC.createGain(),t=AC.currentTime;
   f.frequency.setValueAtTime(f0,t);f.frequency.exponentialRampToValueAtTime(Math.max(40,f1),t+dur);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+dur);
