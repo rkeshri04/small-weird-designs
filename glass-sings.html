@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Glass sings</title>
+<meta name="claude:search" content="Wine glasses on a wooden table, seen from above. Chaos mode: tap glasses or flick heavy steel balls that bounce and hunt through twelve glasses, each smash ringing its own note, with shockwaves, combos and a 2 second reform timer. Calm mode: rub a rim and the glass really sings, the water trembling in standing waves, until you push it into cracking and shattering. Two glasses are twins that wake each other, and your microphone or music can make them hum.">
+<style>
+/* IDEA: wine glasses that are a destructive instrument. Smash them with heavy steel balls and each one rings its own note as it breaks (chaos, default). Or go gentle: rub a rim until it sings, and push the note too hard until it shatters (calm). */
+:root{--cream:#f1e4cc;--copper:#d9824a;--ink:#140c08}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--ink);color:var(--cream);overscroll-behavior:none}
+body{font-family:"Avenir Next","Gill Sans","Trebuchet MS",system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#o{touch-action:none;cursor:grab}
+#o.held{cursor:grabbing}
+.ui{position:fixed;z-index:3;font-size:12px;letter-spacing:.14em;text-transform:lowercase}
+a.back{top:16px;left:18px;color:var(--cream);text-decoration:none;padding:4px 0;border-bottom:1px solid var(--copper);opacity:.8;transition:opacity .3s,letter-spacing .3s}
+a.back:hover{opacity:1;letter-spacing:.2em}
+.btns{top:13px;right:14px;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:70vw}
+.btns button{font:inherit;letter-spacing:.14em;color:var(--cream);background:rgba(20,12,8,.35);border:1px solid rgba(241,228,204,.35);border-radius:99px;padding:6px 13px;cursor:pointer;transition:background .25s,border-color .25s,opacity .4s}
+.btns button:hover{background:rgba(241,228,204,.14);border-color:var(--cream)}
+.btns button.on{background:var(--copper);border-color:var(--copper);color:var(--ink)}
+#pour{opacity:0;pointer-events:none}
+#pour.show{opacity:1;pointer-events:auto}
+#hint{left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 16px);text-align:center;opacity:0;transition:opacity 1.4s;pointer-events:none;text-shadow:0 1px 8px #000}
+#hint.on{opacity:.75}
+#done{left:0;right:0;top:44%;text-align:center;pointer-events:none;opacity:0;transition:opacity 2s;font:italic clamp(24px,4vw,52px) Georgia,serif;letter-spacing:.02em;text-transform:none;text-shadow:0 2px 16px #000}
+#done.on{opacity:.9}
+</style>
+</head>
+<body>
+<canvas id="g"></canvas>
+<canvas id="o"></canvas>
+<a class="ui back" href="index.html">← back</a>
+<div class="ui btns"><button id="mode">chaos</button><button id="mic">sing</button><button id="pour">pour again</button><button id="snd">sound on</button></div>
+<div class="ui" id="hint">rub the rim of a glass</div>
+<div class="ui" id="done">all quiet now.</div>
+<script>
+(()=>{
+const gl_c=document.getElementById('g'), ov=document.getElementById('o'), x=ov.getContext('2d');
+const hint=document.getElementById('hint'), doneEl=document.getElementById('done'), pourBtn=document.getElementById('pour');
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const N=12,CALM=5;let chaos=false,everSmashed=false;const REFORM=2,CRUISE=340,CRUISE_FAST=700,rebuild={t0:-1,pulse:0,last:-99},balls=[],combo={n:0,t:-9,show:0,total:0};
+const FREQ=[523.25,587.33,659.25,783.99,523.25,880,1046.5,1174.7,1318.5,1568,1760,440];   // calm uses the first five: C D E G and a twin C
+const NAME=['C','D','E','G','C','A','C','D','E','G','A','A'];
+const LEVEL=[.5,.42,.32,.16,.5,.12,.1,.08,.07,.06,.05,.55];                    // water height, twins look identical
+const TAU=Math.PI*2;
+let W=0,H=0,DPR=1;
+
+/* ================= WebGL: table, glass, water ================= */
+const gl=gl_c.getContext('webgl',{antialias:false,alpha:false});
+const VS='attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
+const FS=`precision highp float;
+uniform vec2 uPx;uniform float uDpr,uT;uniform vec2 uShake;
+uniform vec4 G[12];   // x,y,radius,level
+uniform vec4 W[12];   // amp,phase,vis,puddle
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+vec3 table(vec2 p){
+  float ph=uPx.y/uDpr*.24;
+  float plank=floor(p.y/ph);
+  float gr=noise(vec2(p.x*.004+plank*9.,p.y*.35))*.6+noise(vec2(p.x*.012+plank*3.,p.y*1.1))*.4;
+  vec3 b=mix(vec3(.085,.05,.036),vec3(.24,.14,.085),gr*.75+.25*hash(vec2(plank,4.)));
+  float sm=abs(mod(p.y,ph)-0.);b*=1.-.65*smoothstep(2.5,0.,sm);
+  vec2 res=uPx/uDpr;
+  float l=1.-length((p-res*vec2(.36,.28))/(res*vec2(1.0,1.15)));
+  b*=.4+1.15*clamp(l,0.,1.);
+  return b;}
+float H(vec2 v,float amp,float ph){
+  float r=length(v);float th=atan(v.y+1e-5,v.x+1e-5);
+  float c2=cos(2.*(th-ph));
+  float w=amp*r*r*c2*cos(uT*13.)*.9;
+  w+=amp*amp*.07*r*sin(r*34.-uT*38.)*(.6+.4*c2);
+  w+=amp*.05*r*sin(r*9.-uT*8.);
+  return w;}
+void main(){
+  vec2 p=vec2(gl_FragCoord.x,uPx.y-gl_FragCoord.y)/uDpr-uShake;
+  vec3 col=table(p);
+  vec3 L=normalize(vec3(-.5,-.6,.7));
+  vec2 ld=normalize(vec2(-.6,-.8));
+  for(int i=0;i<12;i++){
+    vec2 c=G[i].xy;float rad=G[i].z;float vis=W[i].z;float amp=W[i].x;float ph=W[i].y;
+    vec2 q=p-c;float d=length(q);
+    // spilled water
+    float pr=W[i].w;
+    if(pr>0.){
+      float pn=noise(q/rad*3.+float(i)*7.)*.45+noise(q/rad*8.)*.2;
+      float e=pr*rad*(.95+pn*.9);
+      float m=smoothstep(e,e-2.5,d);
+      col=mix(col,col*.5+vec3(.01,.02,.02),m*.9);
+      col+=vec3(.5,.45,.4)*.2*smoothstep(e-3.,e-1.,d)*(1.-smoothstep(e-1.,e+.5,d))*pr;
+      float sh=hash(floor(q/9.)+float(i));
+      col+=vec3(.9,.8,.7)*.06*m*step(.985,sh)*(.5+.5*sin(uT*3.+sh*40.));
+    }
+    if(vis<=.001)continue;
+    float a=atan(q.y+1e-5,q.x+1e-5);
+    float sc=.55+.45*vis;
+    // shadow of the glass, light falls from top-left
+    vec2 sq=q-vec2(.1,.14)*rad;
+    col*=1.-.55*vis*smoothstep(rad*1.12*sc,rad*.78*sc,length(sq));
+    // soft bright patch the glass throws through itself
+    col+=vec3(1.,.8,.5)*.16*vis*smoothstep(rad*.5,0.,length(q-vec2(.42,.56)*rad))*smoothstep(rad*.8,rad*.95,d/sc);
+    float Rr=rad*sc*(1.+amp*.04*cos(2.*(a-ph))*cos(uT*13.));
+    float u=d/Rr;
+    float aa=1.6/Rr;
+    if(u>1.07)continue;
+    float facing=dot(q/max(d,1.),ld);
+    // water
+    float wr=.84;
+    vec2 v=q/(Rr*wr);
+    float r=length(v);
+    if(u<wr+.01){
+      float e=.012;
+      float gx=(H(v+vec2(e,0.),amp,ph)-H(v-vec2(e,0.),amp,ph))/(2.*e);
+      float gy=(H(v+vec2(0.,e),amp,ph)-H(v-vec2(0.,e),amp,ph))/(2.*e);
+      vec3 n=normalize(vec3(-gx*.95,-gy*.95,1.));
+      float lv=G[i].w;
+      vec3 deep=mix(vec3(.62,.84,.80),vec3(.1,.36,.40),lv*1.15);
+      float diff=clamp(dot(n,L)/L.z,0.,2.2);
+      vec3 wc=deep*(.5+.5*diff)*(.8+.35*smoothstep(.2,1.,r)-.15*(1.-r)*(.5+.5*facing));
+      wc+=vec3(.9,.8,.6)*.1*smoothstep(.5,0.,length(v-vec2(.35,.45)));
+      float spec=pow(max(dot(n,normalize(L+vec3(0.,0.,1.))),0.),55.);
+      vec2 vo=v+n.xy*.5;
+      float foot=smoothstep(.06,0.,abs(length(vo)-.5))*.13+smoothstep(.5,0.,length(vo))*.1;
+      wc+=foot*vec3(.8,1.,.95)*(.6+.6*diff*.5);
+      wc+=vec3(1.,.96,.86)*spec*1.5;
+      wc*=1.-.32*smoothstep(.55,1.,r);
+      wc+=vec3(.5,.7,.7)*.5*smoothstep(.93,1.,r)*(.5+.5*facing);
+      float m=smoothstep(1.,1.-aa/wr*1.5,r)*vis;
+      col=mix(col,wc,m);
+    }
+    // glass wall seen from above
+    if(u>wr-.01&&u<1.0){
+      float t=(u-wr)/(1.-wr);
+      vec3 wl=col*.45+vec3(.3,.46,.44)*(.55+.6*facing*(.5+.5*t));
+      wl+=vec3(.9,1.,.97)*.35*smoothstep(.0,.15,t)*(1.-smoothstep(.15,.4,t))*(.5+.5*facing);
+      wl=mix(wl,vec3(.82,.95,.93),smoothstep(.62,1.,t)*.55);
+      float m=smoothstep(wr-.01,wr+.01,u)*smoothstep(1.,1.-aa,u)*vis;
+      if(u<wr+.01)m*=.5;
+      col=mix(col,wl,m*.82);
+    }
+    // bright rim
+    float rim=smoothstep(.935,.965,u)*(1.-smoothstep(.995,1.,u));
+    col=mix(col,vec3(.93,.99,.97)*(.55+.5*(facing*.5+.5)),rim*vis*.85);
+    col+=vec3(1.,.95,.85)*.55*pow(max(facing,0.),6.)*rim*vis;
+    // outer wall edge
+    float oe=smoothstep(1.,1.+aa,u)*(1.-smoothstep(1.015,1.05,u));
+    col=mix(col,vec3(.75,.9,.88),oe*.25*vis);
+  }
+  // film grain and vignette
+  vec2 res=uPx/uDpr;
+  col*=1.-.4*pow(length((p/res-.5)*vec2(1.,.9)),2.);
+  col+=(hash(p+uT)-.5)*.025;
+  col=pow(col,vec3(.93));
+  gl_FragColor=vec4(col,1.);
+}`;
+function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);
+  if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(o));return o}
+const pg=gl.createProgram();gl.attachShader(pg,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pg,sh(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(pg);gl.useProgram(pg);
+const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+const loc=gl.getAttribLocation(pg,'a');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+const U={};['uPx','uDpr','uT','uShake','G','W'].forEach(n=>U[n]=gl.getUniformLocation(pg,n));
+const Garr=new Float32Array(N*4), Warr=new Float32Array(N*4);
+
+/* ================= the glasses ================= */
+const gs=[];
+for(let i=0;i<N;i++)gs.push({i,f:FREQ[i],lvl:LEVEL[i],x:0,y:0,R:100,A:0,ph:Math.random()*TAU,stress:0,
+  alive:i<CALM,off:i>=CALM,vis:i<CALM?1:0,pud:0,cracks:[],touch:0,key:0,voice:0,sym:0,ring:Math.random(),
+  tick:[false,false,false],jx:0,jy:0,pourAt:0,driven:false});
+function layout(){
+  W=innerWidth;H=innerHeight;DPR=Math.min(devicePixelRatio||1,1.5);
+  gl_c.width=ov.width=Math.round(W*DPR);gl_c.height=ov.height=Math.round(H*DPR);
+  gl.viewport(0,0,gl_c.width,gl_c.height);
+  let pts,R;
+  if(chaos){
+    const wide=W>H*.95,cols=wide?4:3,rows=Math.ceil(N/cols),cw=W/cols,ch=(H-64)/rows;
+    R=Math.min(cw,ch)*.4;
+    pts=gs.map((g,i)=>{const c=i%cols,r=Math.floor(i/cols);return[cw*(c+.5)+((r%2)?cw*.12:-cw*.12),64+ch*(r+.5)]});
+  }else if(W>H*.95){R=Math.min(W*.078,H*.25);
+    const sp=R*2.38,ys=[.02,-.06,.04,-.05,.0];
+    pts=gs.map((g,i)=>[W/2+(i-2)*sp,H*.5+(ys[i]||0)*H]);
+  }else{R=Math.min(W*.2,H*.095);
+    pts=[[.3,.2],[.72,.33],[.28,.5],[.72,.64],[.46,.83]].map(p=>[p[0]*W,p[1]*H]);}
+  gs.forEach((g,i)=>{const q=pts[i]||[W/2,H/2];g.x=q[0];g.y=q[1];g.R=R;});
+  gs.forEach(g=>{if(!g.cracks.length)makeCracks(g)});
+}
+function makeCracks(g){
+  g.cracks=[];const n=5;
+  for(let k=0;k<n;k++){
+    const a0=k/n*TAU+Math.random()*.9;
+    const pts=[];let a=a0,r=1.0;pts.push([Math.cos(a)*r,Math.sin(a)*r]);
+    const steps=4+Math.floor(Math.random()*4);
+    for(let s=0;s<steps;s++){a+=(Math.random()-.5)*.55;r-=.12+Math.random()*.13;if(r<0)r=0;pts.push([Math.cos(a)*r,Math.sin(a)*r]);}
+    const br=[];
+    for(let s=1;s<pts.length-1;s++)if(Math.random()<.55){
+      const b=[pts[s]];let ba=a0+(Math.random()<.5?-1:1)*(.6+Math.random()*.7),bx=pts[s][0],by=pts[s][1];
+      for(let q=0;q<2;q++){bx+=Math.cos(ba)*(.1+Math.random()*.12);by+=Math.sin(ba)*(.1+Math.random()*.12);ba+=(Math.random()-.5)*.6;b.push([bx,by]);}
+      br.push(b);}
+    g.cracks.push({pts,br});
+  }
+}
+
+/* ================= sound ================= */
+let AC=null,master=null,noiseBuf=null,rubG=null,muted=false;
+const voices=[];
+const sndBtn=document.getElementById('snd'),micBtn=document.getElementById('mic');
+function audioInit(){
+  if(AC){if(AC.state!=='running')AC.resume();return}
+  const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+  AC=new C();master=AC.createGain();master.gain.value=muted?0:.8;
+  const comp=AC.createDynamicsCompressor();master.connect(comp);comp.connect(AC.destination);
+  noiseBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);
+  const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  gs.forEach(g=>{
+    const out=AC.createGain();out.gain.value=0;out.connect(master);
+    const mk=(mult,gain)=>{const o=AC.createOscillator();o.type='sine';o.frequency.value=g.f*mult;
+      const ga=AC.createGain();ga.gain.value=gain;o.connect(ga);ga.connect(out);o.start();return {o,ga}};
+    voices.push({out,a:mk(1,1),b:mk(1.004,.8),c:mk(2.76,0)});
+  });
+  const ns=AC.createBufferSource();ns.buffer=noiseBuf;ns.loop=true;
+  const bp=AC.createBiquadFilter();bp.type='bandpass';bp.frequency.value=3200;bp.Q.value=1.4;
+  rubG=AC.createGain();rubG.gain.value=0;ns.connect(bp);bp.connect(rubG);rubG.connect(master);ns.start();
+}
+['pointerup','touchend','click','keydown'].forEach(n=>addEventListener(n,audioInit,{passive:true}));
+sndBtn.onclick=()=>{muted=!muted;sndBtn.textContent=muted?'sound off':'sound on';if(master)master.gain.value=muted?0:.8;};
+function burst(freq,q,gain,dur,type,f2){
+  if(!AC)return;const t=AC.currentTime;
+  const s=AC.createBufferSource();s.buffer=noiseBuf;
+  const f=AC.createBiquadFilter();f.type=type||'bandpass';f.frequency.setValueAtTime(freq,t);if(f2)f.frequency.exponentialRampToValueAtTime(f2,t+dur);f.Q.value=q;
+  const g=AC.createGain();g.gain.setValueAtTime(gain,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  s.connect(f);f.connect(g);g.connect(master);s.start(t,Math.random(),dur+.05);
+}
+function ping(freq,gain,dur,delay=0){
+  if(!AC)return;const t=AC.currentTime+delay;
+  const o=AC.createOscillator();o.type='sine';o.frequency.value=freq;
+  const g=AC.createGain();g.gain.setValueAtTime(gain,t);g.gain.exponentialRampToValueAtTime(.0005,t+dur);
+  o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+.05);
+}
+function bell(g,k){
+  if(!AC)return;ping(g.f,.26*k,2.2);ping(g.f*2.76,.09*k,.9);ping(g.f*5.4,.04*k,.35);burst(5200,2,.12*k,.05,'highpass');
+}
+const sndCrack=()=>{burst(4500,1.5,.35,.07,'highpass');ping(3200+Math.random()*2500,.07,.12)};
+function sndShatter(v=1){
+  burst(7000,.7,.9*v,1.0,'bandpass',1800);
+  burst(900,.6,.5*v,.35,'lowpass');
+  ping(95,.5*v,.25);
+  for(let k=0;k<22*v;k++)ping(1600+Math.random()*6500,.03+Math.random()*.05,.12+Math.random()*.5,Math.random()*.55);
+}
+function sndPour(){burst(1800,.8,.18,.9,'bandpass',3500);for(let k=0;k<6;k++)ping(500+k*180+Math.random()*100,.03,.12,k*.1)}
+
+/* ================= microphone: sing a glass's note ================= */
+const mic={on:false,an:null,buf:null,freq:0,level:0};
+micBtn.onclick=async()=>{
+  audioInit();
+  if(mic.on){mic.on=false;micBtn.classList.remove('on');micBtn.textContent='sing';mic.stream&&mic.stream.getTracks().forEach(t=>t.stop());return}
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:false,autoGainControl:false}});
+    mic.stream=s;const src=AC.createMediaStreamSource(s);
+    mic.an=AC.createAnalyser();mic.an.fftSize=4096;mic.an.smoothingTimeConstant=.45;src.connect(mic.an);
+    mic.buf=new Float32Array(mic.an.frequencyBinCount);mic.on=true;micBtn.classList.add('on');micBtn.textContent='listening';
+  }catch(e){micBtn.textContent='no mic'}
+};
+function micRead(){
+  if(!mic.on){return}
+  mic.an.getFloatFrequencyData(mic.buf);
+  const bh=AC.sampleRate/mic.an.fftSize,lo=Math.floor(300/bh),hi=Math.ceil(1800/bh);
+  let bi=lo,bv=-200;for(let i=lo;i<hi;i++)if(mic.buf[i]>bv){bv=mic.buf[i];bi=i}
+  const a=mic.buf[bi-1],b=mic.buf[bi],c=mic.buf[bi+1],den=a-2*b+c;
+  const off=den?.5*(a-c)/den:0;
+  mic.freq=(bi+off)*bh;mic.level=Math.max(0,Math.min(1,(bv+65)/30));
+  // every glass also listens for its own note (and the octave above), so music can make them hum
+  let sum=0;for(let i=lo;i<hi;i++)sum+=mic.buf[i];const mean=sum/(hi-lo);
+  mic.band=gs.map(g=>{let best=0;
+    [[1,1],[2,.4]].forEach(([m,wt])=>{
+      const a0=Math.floor(g.f*m*.982/bh),a1=Math.ceil(g.f*m*1.018/bh);let mx=-200;
+      for(let i=a0;i<=a1;i++)if(mic.buf[i]>mx)mx=mic.buf[i];
+      const v=Math.max(0,Math.min(1,(mx+72)/30))*Math.max(0,Math.min(1,(mx-mean-8)/16))*wt;if(v>best)best=v});
+    return best});
+  // judge each glass against its own recent average, so a note that is always loud (like C) doesn't hog the music
+  if(!mic.avg)mic.avg=mic.band.map(()=>0);
+  mic.band=mic.band.map((v,i)=>{const a=mic.avg[i];mic.avg[i]+=(v-a)*.02;return Math.max(0,Math.min(1,(v-a*.85)*2.4))});
+}
+
+/* ================= input ================= */
+const ptrs=new Map();let lastInput=-99,everRubbed=false;const keys=new Set();
+const angd=a=>{while(a>Math.PI)a-=TAU;while(a<-Math.PI)a+=TAU;return a};
+function pickGlass(px,py){
+  let best=null,bd=1e9;
+  for(const g of gs){if(!g.alive||g.vis<.5)continue;const d=Math.hypot(px-g.x,py-g.y)/g.R;
+    if(d>.45&&d<1.55&&Math.abs(d-1)<bd){bd=Math.abs(d-1);best=g}}
+  return best;
+}
+ov.addEventListener('pointerdown',e=>{
+  ov.setPointerCapture(e.pointerId);ov.classList.add('held');lastInput=now;
+  const g=pickGlass(e.clientX,e.clientY);
+  if(chaos){
+    if(g){smash(g);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY,g:null,th:0,om:0,t:e.timeStamp,moved:now});return}
+    const b={x:e.clientX,y:e.clientY,vx:0,vy:0,r:gs[0].R*.3,held:true,life:99};balls.push(b);if(balls.length>3)balls.shift();
+    ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY,g:null,th:0,om:0,t:e.timeStamp,moved:now,ball:b});return;
+  }
+  if(g){const d=Math.hypot(e.clientX-g.x,e.clientY-g.y)/g.R,k=d<.85?1:.45;g.A=Math.min(1,Math.max(g.A,.62*k));bell(g,k);
+    for(let q=0;q<Math.round(14*k);q++){const a=Math.random()*TAU,sp=(60+Math.random()*260)*g.R/116;drops.push({x:e.clientX,y:e.clientY,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:0,max:.35+Math.random()*.5,r:1+Math.random()*2.6*g.R/116})}}
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY,g,th:g?Math.atan2(e.clientY-g.y,e.clientX-g.x):0,om:0,t:e.timeStamp,moved:now});
+});
+ov.addEventListener('pointermove',e=>{
+  const p=ptrs.get(e.pointerId);if(!p)return;lastInput=now;
+  if(chaos){p.x=e.clientX;p.y=e.clientY;return}
+  const dt=Math.max(.004,(e.timeStamp-p.t)/1000);p.t=e.timeStamp;
+  const g=pickGlass(e.clientX,e.clientY);
+  if(g&&g===p.g){
+    const th=Math.atan2(e.clientY-g.y,e.clientX-g.x);
+    const w=angd(th-p.th)/dt;p.om=p.om*.65+Math.max(-14,Math.min(14,w))*.35;p.th=th;p.moved=now;
+  }else{p.g=g;p.om=0;if(g)p.th=Math.atan2(e.clientY-g.y,e.clientX-g.x)}
+  p.x=e.clientX;p.y=e.clientY;
+});
+const up=e=>{const q=ptrs.get(e.pointerId);if(q&&q.ball){q.ball.held=false;q.ball.life=1e9}ptrs.delete(e.pointerId);if(!ptrs.size)ov.classList.remove('held')};
+ov.addEventListener('pointerup',up);ov.addEventListener('pointercancel',up);
+addEventListener('keydown',e=>{
+  if(chaos&&e.key>='1'&&e.key<='5'){const g=gs[+e.key-1];if(g.alive)smash(g);return}
+  if(e.key>='1'&&e.key<='5'){keys.add(+e.key-1);lastInput=now;shiftKey=e.shiftKey}
+  if(e.key==='r'||e.key==='R')pourAgain();
+});
+let shiftKey=false;
+addEventListener('keyup',e=>{if(e.key>='1'&&e.key<='5')keys.delete(+e.key-1)});
+const sm=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)};
+function driveFrom(g,dist,om){
+  const f=Math.pow(Math.max(0,1-Math.abs(dist/g.R-1)/.5),.7),w=Math.abs(om);
+  return f*(sm(.7,3.2,w)*.82+sm(3.4,6.5,w)*.42);
+}
+
+/* ================= particles ================= */
+const shards=[],drops=[],shocks=[];
+let shake=0,flash=0,slow=0,tsec=0;
+function shatter(g){
+  g.alive=false;g.vis=0;g.pud=.001;g.stress=0;g.A=0;g.touch=g.key=g.voice=g.sym=0;
+  const rings=[[0,.4,4],[.4,.72,8],[.72,1.02,13]],k=g.R/116;
+  rings.forEach(([r0,r1,n],ri)=>{
+    const off=Math.random()*TAU;
+    for(let s=0;s<n;s++){
+      const a0=off+(s+Math.random()*.25)/n*TAU,a1=off+(s+1+Math.random()*.25)/n*TAU;
+      const j=()=>(Math.random()-.5)*.1;
+      const P=r0===0?[[0,0],[r1+j(),a0],[r1+j(),a1]]:[[r0+j(),a0],[r1+j(),a0],[r1+j(),a1],[r0+j(),a1]];
+      const pts=P.map(([r,a])=>r===0&&a===0?[0,0]:[Math.cos(a)*r*g.R,Math.sin(a)*r*g.R]);
+      if(r0===0)pts[0]=[0,0];
+      let cx=0,cy=0;pts.forEach(p=>{cx+=p[0];cy+=p[1]});cx/=pts.length;cy/=pts.length;
+      const rc=Math.hypot(cx,cy)/g.R,ang=Math.atan2(cy,cx),sp=(60+420*rc*rc+160*rc)*k*(.55+Math.random()*.8);
+      shards.push({gi:g.i,x:g.x+cx,y:g.y+cy,pts:pts.map(p=>[p[0]-cx,p[1]-cy]),
+        vx:Math.cos(ang+(Math.random()-.5)*.5)*sp,vy:Math.sin(ang+(Math.random()-.5)*.5)*sp,
+        rot:Math.random()*TAU,vr:(Math.random()-.5)*10*(.4+rc),fade:1});
+    }
+  });
+  for(let k2=0;k2<90;k2++){const a=Math.random()*TAU,sp=(100+Math.random()*520)*k;
+    drops.push({x:g.x+Math.cos(a)*g.R*.4*Math.random(),y:g.y+Math.sin(a)*g.R*.4*Math.random(),
+      vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:0,max:.5+Math.random()*1.1,r:1+Math.random()*3.4*k})}
+  sndShatter(chaos?.55:1);g.deadAt=now;
+  if(chaos){bell(g,1.1);shake=.7;flash=.18;registerSmash();if(rebuild.t0<0&&gs.every(o=>o.off||!o.alive))rebuild.t0=now}else if(!reduce){shake=1;slow=1;flash=.5}else flash=.2;
+  gs.forEach(o=>{if(o!==g&&o.alive&&Math.abs(Math.log2(o.f/g.f))<.01)o.A=Math.min(1.0,o.A+.55)});
+  shocks.push({x:g.x,y:g.y,r:g.R,hit:new Set([g.i])});
+  if(!chaos){pourBtn.classList.add('show');
+  if(gs.every(o=>!o.alive))doneEl.classList.add('on')}
+}
+function revive(g,delay){g.alive=true;g.vis=.0001;g.pourAt=delay;g.A=0;g.stress=0;g.dieAt=0;g.tick=[false,false,false];makeCracks(g);
+  shards.forEach(s=>{if(s.gi===g.i)s.fade=Math.min(s.fade,.999)})}
+function smash(g){if(!g.alive)return;everSmashed=true;hint.classList.remove('on');shatter(g)}
+function registerSmash(){combo.n=now-combo.t<1.3?combo.n+1:1;combo.t=now;combo.show=1;combo.total++}
+function setMode(c){
+  chaos=c;modeBtn.textContent=c?'calm':'chaos';modeBtn.classList.toggle('on',c);
+  balls.length=0;ptrs.forEach(p=>{p.ball=null});ghost.g=null;ghost.phase='wait';ghost.t=1;
+  gs.forEach((g,i)=>{if(i<CALM)return;
+    if(c){g.off=false;revive(g,.15+(i-CALM)*.08)}
+    else{g.off=true;g.alive=false;g.vis=0;g.pud=0;g.A=0;g.stress=0}});
+  if(!c)for(let i=shards.length-1;i>=0;i--)if(shards[i].gi>=CALM)shards.splice(i,1);
+  layout();pourAgain();pourBtn.classList.remove('show');doneEl.classList.remove('on');combo.n=0;combo.total=0;
+  document.body.classList.toggle('chaos',c);
+}
+const modeBtn=document.getElementById('mode');modeBtn.onclick=()=>setMode(!chaos);
+function updateBalls(dt){
+  ptrs.forEach(p=>{if(p.ball){p.ball.vx=(p.x-p.ball.x)*26;p.ball.vy=(p.y-p.ball.y)*26}});
+  balls.forEach(b=>{
+    const sp0=Math.hypot(b.vx,b.vy);if(sp0>4200){b.vx*=4200/sp0;b.vy*=4200/sp0}
+    if(!b.held){const f=Math.exp(-dt*.6);b.vx*=f;b.vy*=f;b.life-=dt}
+    if(!b.held){ // balls never settle: they keep cruising at a speed you can follow
+      let sp=Math.hypot(b.vx,b.vy);
+      if(sp<1){const a=Math.random()*TAU;b.vx=Math.cos(a);b.vy=Math.sin(a);sp=1}
+      // right after a refill the balls drift slowly, then they pick up speed and start hunting again
+      const ramp=Math.max(0,Math.min(1,(now-rebuild.last-1)/3)),k0=.7+.3*Math.min(1,gs[0].R/110);
+      const cruise=(CRUISE+(CRUISE_FAST-CRUISE)*ramp)*k0;
+      if(sp<cruise){const k=1+(cruise/sp-1)*Math.min(1,dt*3);b.vx*=k;b.vy*=k}
+      // gentle steering toward the nearest glass still standing
+      let tg=null,td=1e9;gs.forEach(g=>{if(g.alive&&g.vis>=1){const d=Math.hypot(g.x-b.x,g.y-b.y);if(d<td){td=d;tg=g}}});
+      if(tg&&td>gs[0].R*1.6){const cur=Math.atan2(b.vy,b.vx),want=Math.atan2(tg.y-b.y,tg.x-b.x);
+        const turn=Math.max(-1,Math.min(1,angd(want-cur)))*1.5*ramp*dt,sp2=Math.hypot(b.vx,b.vy);
+        b.vx=Math.cos(cur+turn)*sp2;b.vy=Math.sin(cur+turn)*sp2}
+    }
+    b.x+=b.vx*dt;b.y+=b.vy*dt;
+    const wall=()=>{const sp=Math.hypot(b.vx,b.vy);if(sp>150){ping(60+Math.random()*30,.3*Math.min(1,sp/800),.2);shake=Math.max(shake,Math.min(.25,sp/4000))}};
+    if(b.x<b.r){b.x=b.r;b.vx=Math.abs(b.vx)*.7;wall()}
+    if(b.x>W-b.r){b.x=W-b.r;b.vx=-Math.abs(b.vx)*.7;wall()}
+    if(b.y<b.r){b.y=b.r;b.vy=Math.abs(b.vy)*.7;wall()}
+    if(b.y>H-b.r){b.y=H-b.r;b.vy=-Math.abs(b.vy)*.7;wall()}
+    gs.forEach(g=>{
+      if(!g.alive||g.vis<1)return;
+      const br=b.r*Math.min(1,b.life/.5),dx=b.x-g.x,dy=b.y-g.y,d=Math.hypot(dx,dy)||1,min=g.R*.98+br;
+      if(d<min){const sp=Math.hypot(b.vx,b.vy),hard=sp>130,nx=dx/d,ny=dy/d;
+        if(hard)smash(g);
+        b.x=g.x+nx*min;b.y=g.y+ny*min;const vn=b.vx*nx+b.vy*ny;
+        if(vn<0){const e=hard?1.8:1.7;b.vx-=e*vn*nx;b.vy-=e*vn*ny;if(!hard)ping(g.f,.05,.4)}}
+    });
+  });
+}
+function drawBalls(){
+  for(let i=balls.length-1;i>=0;i--)if(balls[i].life<=0)balls.splice(i,1);
+  balls.forEach(b0=>{const b={x:b0.x,y:b0.y,r:b0.r*Math.min(1,b0.life/.5)};
+    x.fillStyle='rgba(0,0,0,.4)';x.beginPath();x.ellipse(b.x+b.r*.35,b.y+b.r*.55,b.r,b.r*.9,0,0,TAU);x.fill();
+    const gr=x.createRadialGradient(b.x-b.r*.4,b.y-b.r*.45,b.r*.1,b.x,b.y,b.r);
+    gr.addColorStop(0,'#f0e8da');gr.addColorStop(.25,'#9a948a');gr.addColorStop(.7,'#3b3733');gr.addColorStop(1,'#120f0d');
+    x.fillStyle=gr;x.beginPath();x.arc(b.x,b.y,b.r,0,TAU);x.fill();
+  });
+  if(chaos){
+    rebuild.pulse*=Math.exp(-(1/60)*5);
+    const cx=W/2,cy=H/2,cr=Math.min(W,H)*.12;
+    if(rebuild.pulse>.02){x.strokeStyle=`rgba(255,214,160,${rebuild.pulse*.6})`;x.lineWidth=2+rebuild.pulse*8;
+      x.beginPath();x.arc(cx,cy,cr*(1+(1-rebuild.pulse)*5),0,TAU);x.stroke()}
+    if(rebuild.t0>=0){
+      const f=Math.min(1,(now-rebuild.t0)/REFORM),left=Math.max(0,REFORM-(now-rebuild.t0));
+      const e=Math.min(1,(now-rebuild.t0)/.12),sc=.8+.2*(1-Math.pow(1-e,3));
+      x.save();x.translate(cx,cy);x.scale(sc,sc);x.globalAlpha=e;
+      const bg=x.createRadialGradient(0,0,cr*.5,0,0,cr*1.5);bg.addColorStop(0,'rgba(20,12,8,.55)');bg.addColorStop(1,'rgba(20,12,8,0)');
+      x.fillStyle=bg;x.beginPath();x.arc(0,0,cr*1.5,0,TAU);x.fill();
+      x.lineCap='round';x.lineWidth=cr*.07;x.strokeStyle='rgba(241,228,204,.16)';x.beginPath();x.arc(0,0,cr,0,TAU);x.stroke();
+      x.globalCompositeOperation='lighter';
+      x.lineWidth=cr*.16;x.strokeStyle='rgba(255,150,70,.22)';x.beginPath();x.arc(0,0,cr,-Math.PI/2,-Math.PI/2+TAU*f);x.stroke();
+      x.globalCompositeOperation='source-over';
+      x.lineWidth=cr*.07;x.strokeStyle='#ffd9a8';x.beginPath();x.arc(0,0,cr,-Math.PI/2,-Math.PI/2+TAU*f);x.stroke();
+      const a=-Math.PI/2+TAU*f;x.fillStyle='#fff3df';x.beginPath();x.arc(Math.cos(a)*cr,Math.sin(a)*cr,cr*.075,0,TAU);x.fill();
+      x.fillStyle='#f6e8cf';x.textAlign='center';x.textBaseline='middle';x.font=`italic ${Math.round(cr*.85)}px Georgia,serif`;
+      x.fillText(left.toFixed(1),0,-cr*.04);
+      x.font=`${Math.round(cr*.15)}px "Avenir Next","Gill Sans",sans-serif`;x.fillStyle='rgba(241,228,204,.6)';
+      x.fillText('R E F O R M I N G',0,cr*.55);
+      x.textBaseline='alphabetic';x.restore()}
+    const age=now-combo.t;
+    if(combo.n>1&&age<1.6){const a=Math.min(1,(1.6-age)/.5);
+      x.save();x.textAlign='center';x.font=`italic bold ${Math.round(44+Math.min(combo.n,12)*7)}px Georgia,serif`;
+      x.lineWidth=6;x.strokeStyle=`rgba(20,12,8,${a*.8})`;x.fillStyle=`rgba(255,${200-Math.min(combo.n,10)*12},${140-Math.min(combo.n,10)*10},${a})`;
+      const sc=1+Math.max(0,.25-age)*2;x.translate(W/2,H*.15);x.scale(sc,sc);
+      x.strokeText('×'+combo.n,0,0);x.fillText('×'+combo.n,0,0);x.restore()}
+    if(combo.total){x.font='italic 13px Georgia,serif';x.textAlign='left';x.fillStyle='rgba(241,228,204,.5)';x.fillText('smashed '+combo.total,18,H-18)}
+  }
+}
+function pourAgain(){
+  let any=false;
+  gs.forEach((g,i)=>{if(!g.alive&&!g.off){any=true;revive(g,i*(chaos?.07:.18))}});
+  if(!any)return;
+  sndPour();pourBtn.classList.remove('show');doneEl.classList.remove('on');
+}
+pourBtn.onclick=pourAgain;
+
+/* ================= ghost finger (idle demo) ================= */
+const ghost={g:null,th:0,om:0,phase:'wait',t:1.2,dir:1,n:0,max:3};
+function ghostStep(dt){
+  if(chaos){ghost.g=null;return}
+  if(now-lastInput<5||mic.on&&mic.level>.2){ghost.g=null;ghost.phase='wait';ghost.t=1;return}
+  ghost.t-=dt;
+  if(ghost.phase==='wait'){
+    if(ghost.t<=0){const al=gs.filter(g=>g.alive);if(!al.length){ghost.t=2;return}
+      ghost.g=ghost.n===0?al[0]:al[Math.floor(Math.random()*al.length)];ghost.n++;
+      ghost.th=Math.random()*TAU;ghost.dir=Math.random()<.5?-1:1;ghost.phase='go';ghost.t=3.6;ghost.max=2.7+Math.random()*.6}
+  }else if(ghost.phase==='go'){
+    const k=1-ghost.t/3.6;ghost.om=ghost.dir*ghost.max*(sm(0,.28,k)*(1-sm(.72,1,k)));
+    ghost.th+=ghost.om*dt;
+    if(ghost.t<=0){ghost.phase='wait';ghost.t=2.4;ghost.g=null;ghost.om=0}
+  }
+}
+
+/* ================= main loop ================= */
+let now=0,prev=performance.now(),hintOn=false;
+function frame(tn){
+  let dtr=Math.min(.05,(tn-prev)/1000);prev=tn;now+=dtr;
+  slow=Math.max(0,slow-dtr*.75);
+  const dt=dtr*(reduce?1:(.2+.8*(1-slow*slow)));
+  tsec+=dt;
+  shake*=Math.exp(-dtr*4.5);flash*=Math.exp(-dtr*3.2);
+  micRead();ghostStep(dtr);
+  if(chaos){updateBalls(dt);gs.forEach(g=>{if(g.alive&&g.dieAt&&now>=g.dieAt){g.dieAt=0;smash(g)}
+})
+    if(rebuild.t0>=0&&now-rebuild.t0>=REFORM){rebuild.t0=-1;rebuild.pulse=1;rebuild.last=now;let k=0;
+      gs.forEach(g=>{if(!g.alive&&!g.off){revive(g,k*.03);ping(g.f*2,.05,.5);k++}})}}
+
+  // gather drive for each glass
+  gs.forEach(g=>{g.touch=0;g.key=0;g.voice=0;g.driven=false});
+  let rubSpeed=0;
+  ptrs.forEach(p=>{
+    if(now-p.moved>.07)p.om*=Math.exp(-dtr*9);
+    if(p.g&&p.g.alive){const d=Math.hypot(p.x-p.g.x,p.y-p.g.y);
+      const t=driveFrom(p.g,d,p.om);if(t>p.g.touch)p.g.touch=t;
+      if(t>.05){p.g.driven=true;p.g.ph+=angd(p.th-.4*Math.sign(p.om)-p.g.ph)*(1-Math.exp(-dt*5));rubSpeed=Math.max(rubSpeed,Math.abs(p.om)*d)}
+      if(t>.1&&!everRubbed){everRubbed=true;hint.classList.remove('on')}}
+  });
+  if(ghost.g&&ghost.g.alive){const g=ghost.g,d=g.R*1.02,t=driveFrom(g,d,ghost.om);
+    if(t>g.touch)g.touch=t;if(t>.05){g.driven=true;g.ph+=angd(ghost.th-.4*Math.sign(ghost.om)-g.ph)*(1-Math.exp(-dt*5));rubSpeed=Math.max(rubSpeed,Math.abs(ghost.om)*d*.6)}}
+  keys.forEach(i=>{const g=gs[i];if(g&&g.alive){g.key=shiftKey?1.16:.78;g.driven=true;g.ph+=dt*3.4}});
+  if(mic.on&&mic.level>.15){gs.forEach(g=>{if(!g.alive)return;
+    const dv=Math.min(Math.abs(Math.log2(mic.freq/g.f)),Math.abs(Math.log2(mic.freq/2/g.f)));
+    if(dv<.045){g.voice=mic.level*1.3*(1-dv/.045*.55);g.driven=true;g.ph+=dt*3}})}
+  if(mic.on&&mic.band)gs.forEach((g,i)=>{if(!g.alive)return;const m=Math.min(.72,mic.band[i]*.9);if(m>.08){if(m>g.voice)g.voice=m;g.driven=true;g.ph+=dt*2}});
+
+  // wave amplitude, sympathy, stress
+  gs.forEach(g=>{
+    if(!g.alive){return}
+    if(g.vis<1){
+      if(g.pourAt>0){g.pourAt-=dtr}else{g.vis=Math.min(1,g.vis+dtr*.75);}
+    }
+    let symT=0;
+    gs.forEach(o=>{if(o!==g&&o.alive&&o.A>.15&&Math.abs(Math.log2(o.f/g.f))<.01)symT=Math.max(symT,.62*o.A)});
+    g.sym+=(symT-g.sym)*(1-Math.exp(-dt*(symT>g.sym?.7:2)));
+    if(g.sym>.05&&!g.driven){g.ph+=dt*1.4}
+    const tgt=Math.max(g.touch,g.key,g.voice,g.sym);
+    const rate=tgt>g.A?2.4:(g.driven?1.0:.42);
+    g.A+=(tgt-g.A)*(1-Math.exp(-dt*rate));
+    if(!g.driven&&g.sym<.05)g.ph+=dt*.15;
+    if(g.A>.88){g.stress+=(g.A-.88)*dt*3.2}else g.stress=Math.max(0,g.stress-dt*.13);
+    for(let k=0;k<3;k++)if(!g.tick[k]&&g.stress>(k+1)*.25){g.tick[k]=true;sndCrack();flash=Math.max(flash,.08);if(!reduce)shake=Math.max(shake,.22)}
+    if(g.stress<.2)g.tick=[false,false,false];
+    const jit=reduce?0:Math.min(1,g.stress*1.3+(g.A>.95?.2:0))*2.2*g.R/116;
+    g.jx=(Math.random()-.5)*jit;g.jy=(Math.random()-.5)*jit;
+    if(g.A>.5&&!reduce&&Math.random()<(g.A-.45)*55*dt){
+      const a=g.ph+Math.floor(Math.random()*4)*Math.PI/2+(Math.random()-.5)*.3,sp=(70+Math.random()*190*g.A)*g.R/116;
+      drops.push({x:g.x+Math.cos(a)*g.R*.78,y:g.y+Math.sin(a)*g.R*.78,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:0,max:.35+Math.random()*.5,r:(1+Math.random()*2.2)*g.R/116})}
+    if(g.stress>=1)shatter(g);
+  });
+  // slowly the puddles settle in / drain away
+  gs.forEach(g=>{if(g.off)return;if(!g.alive){g.pud+=(1-g.pud)*(1-Math.exp(-dt*2.2))}else if(g.pud>0){g.pud=Math.max(0,g.pud-dtr*.7)}});
+
+  // audio
+  if(AC){const t=AC.currentTime;
+    gs.forEach((g,i)=>{const v=voices[i];if(!v)return;
+      const A=g.alive&&!chaos?g.A:0;
+      v.out.gain.setTargetAtTime(.25*Math.pow(A,1.2),t,.06);
+      v.c.ga.gain.setTargetAtTime(.35*A*A*A,t,.08);
+      v.b.o.frequency.setTargetAtTime(g.f*(1.004+.018*g.stress*g.stress),t,.1);
+      v.a.o.frequency.setTargetAtTime(g.f*(1+.006*g.stress*Math.sin(tsec*9)),t,.05);
+    });
+    rubG.gain.setTargetAtTime(Math.min(.05,rubSpeed*.00007),t,.05);
+  }
+
+  // table-wide hint
+  const idle=now-lastInput;
+  const wantHint=chaos?(!everSmashed&&now>.8||idle>12):(!everRubbed&&now>1.5||(everRubbed&&idle>12));
+  if(mic.on){hint.textContent=mic.level>.15?'you · '+Math.round(mic.freq)+' hz':'sing, or play some music';hint.classList.add('on');hintOn=true}
+  else{hintOn=false;hint.textContent=chaos?'tap a glass · or flick a ball through them':everRubbed?'faster, and keep going':'rub the rim of a glass';hint.classList.toggle('on',wantHint&&(chaos||!gs.every(g=>!g.alive)))}
+
+  // ---- render ----
+  const sx=reduce?0:(Math.random()-.5)*shake*14,sy=reduce?0:(Math.random()-.5)*shake*14;
+  gs.forEach((g,i)=>{
+    Garr[i*4]=g.x+g.jx;Garr[i*4+1]=g.y+g.jy;Garr[i*4+2]=g.R;Garr[i*4+3]=g.lvl;
+    Warr[i*4]=g.alive?g.A:0;Warr[i*4+1]=g.ph;Warr[i*4+2]=g.alive?g.vis:0;Warr[i*4+3]=g.pud;
+  });
+  gl.uniform2f(U.uPx,gl_c.width,gl_c.height);gl.uniform1f(U.uDpr,DPR);gl.uniform1f(U.uT,tsec);
+  gl.uniform2f(U.uShake,sx,sy);gl.uniform4fv(U.G,Garr);gl.uniform4fv(U.W,Warr);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+
+  x.setTransform(DPR,0,0,DPR,0,0);x.clearRect(0,0,W,H);
+  x.save();x.translate(sx,sy);
+  drawOverlay(dt,dtr);
+  x.restore();
+  if(flash>.01){x.fillStyle=`rgba(255,248,235,${Math.min(.5,flash)})`;x.fillRect(0,0,W,H)}
+  requestAnimationFrame(frame);
+}
+
+function drawOverlay(dt,dtr){
+  // shockwave from a shattering glass: it shoves every glass it passes
+  for(let i=shocks.length-1;i>=0;i--){const sh=shocks[i];sh.r+=dt*1250*gs[0].R/116;
+    gs.forEach(g=>{if(sh.hit.has(g.i)||!g.alive)return;const dd=Math.hypot(g.x-sh.x,g.y-sh.y);
+      if(sh.r>dd){sh.hit.add(g.i);const f=1/(1+dd/(W*.45));g.A=Math.min(1.1,g.A+.5*f+.1);if(g.A>.6)g.stress+=.32*f;if(chaos){if(f>.68&&Math.random()<.3)g.dieAt=now+.08+dd/2600}else bell(g,.8);flash=Math.max(flash,.06)}});
+    const a=Math.max(0,1-sh.r/(Math.max(W,H)*.8));if(a<=0){shocks.splice(i,1);continue}
+    x.lineWidth=2+a*5;x.strokeStyle=`rgba(255,240,220,${a*.5})`;x.beginPath();x.arc(sh.x,sh.y,sh.r,0,TAU);x.stroke()}
+  // warm glow around singing glasses
+  x.globalCompositeOperation='lighter';
+  gs.forEach(g=>{if(!g.alive||g.A<.15)return;const hot=Math.min(1,g.stress*1.4),r=g.R*(1.5+g.A*.5);
+    const gr=x.createRadialGradient(g.x,g.y,g.R*.6,g.x,g.y,r);
+    gr.addColorStop(0,`rgba(255,${170+hot*70|0},${90+hot*130|0},${g.A*g.A*.3*g.vis})`);gr.addColorStop(1,'rgba(255,150,80,0)');
+    x.fillStyle=gr;x.beginPath();x.arc(g.x,g.y,r,0,TAU);x.fill()});
+  x.globalCompositeOperation='source-over';
+  // sound rings spreading across the table
+  gs.forEach(g=>{
+    if(!g.alive||g.A<.1)return;
+    g.ring+=dt*(.5+g.A*.8);
+    x.lineWidth=1.4;
+    for(let k=0;k<3;k++){const s=(g.ring+k/3)%1,rr=g.R*(1.1+s*.85*g.A),a=(1-s)*g.A*.22*g.vis;
+      x.strokeStyle=`rgba(255,214,160,${a})`;x.beginPath();x.arc(g.x,g.y,rr,0,TAU);x.stroke()}
+  });
+  // note names, very faint
+  x.font=`italic ${Math.round(Math.max(13,gs[0].R*.14))}px Georgia,serif`;x.textAlign='center';
+  gs.forEach((g,i)=>{if(!g.alive)return;x.fillStyle=`rgba(241,228,204,${.28*g.vis})`;x.fillText(NAME[i],g.x,g.y+g.R*1.34)});
+  // cracks
+  gs.forEach(g=>{
+    if(!g.alive||g.stress<.02)return;
+    const total=Math.min(1,g.stress)*g.cracks.length*1.15;
+    g.cracks.forEach((c,ci)=>{
+      const f=Math.max(0,Math.min(1,total-ci));if(f<=0)return;
+      const segs=(c.pts.length-1)*f;
+      const draw=(P,ff,w,col)=>{x.beginPath();x.lineWidth=w;x.strokeStyle=col;
+        const n=P.length-1,m=n*ff;x.moveTo(g.x+g.jx+P[0][0]*g.R,g.y+g.jy+P[0][1]*g.R);
+        for(let s=1;s<=Math.ceil(m);s++){const t=Math.min(1,m-(s-1)),a=P[s-1],b=P[s];
+          x.lineTo(g.x+g.jx+(a[0]+(b[0]-a[0])*t)*g.R,g.y+g.jy+(a[1]+(b[1]-a[1])*t)*g.R)}
+        x.stroke()};
+      draw(c.pts,f,2.4,'rgba(10,20,20,.35)');draw(c.pts,f,1.1,'rgba(255,255,255,.92)');
+      if(f>.5)c.br.forEach(b=>{draw(b,(f-.5)*2,.9,'rgba(255,255,255,.75)')});
+    });
+  });
+  // fingers
+  const finger=(px,py,a)=>{const gr=x.createRadialGradient(px,py,2,px,py,20);
+    gr.addColorStop(0,`rgba(255,228,190,${.5*a})`);gr.addColorStop(1,'rgba(255,200,150,0)');
+    x.fillStyle=gr;x.beginPath();x.arc(px,py,20,0,TAU);x.fill()};
+  ptrs.forEach(p=>{if(!p.ball&&!chaos)finger(p.x,p.y,1)});
+  if(ghost.g&&ghost.g.alive&&ghost.phase==='go'){const k=1-ghost.t/3.6,a=sm(0,.1,k)*(1-sm(.9,1,k));
+    finger(ghost.g.x+Math.cos(ghost.th)*ghost.g.R*1.02,ghost.g.y+Math.sin(ghost.th)*ghost.g.R*1.02,a*.8)}
+  // droplets
+  for(let i=drops.length-1;i>=0;i--){const d=drops[i];
+    d.life+=dt;const fr=Math.exp(-dt*(d.life<d.max?1.2:7));d.vx*=fr;d.vy*=fr;d.x+=d.vx*dt;d.y+=d.vy*dt;
+    const flying=d.life<d.max,a=flying?.7:Math.max(0,.45-(d.life-d.max)*.12);
+    if(a<=0){drops.splice(i,1);continue}
+    x.fillStyle=flying?`rgba(190,235,232,${a})`:`rgba(200,235,230,${a*.5})`;
+    x.beginPath();x.arc(d.x,d.y,flying?d.r*(1-.4*d.life/d.max):d.r*.8,0,TAU);x.fill();
+    if(flying){x.fillStyle=`rgba(255,255,255,${a})`;x.beginPath();x.arc(d.x-d.r*.3,d.y-d.r*.3,d.r*.28,0,TAU);x.fill()}
+  }
+  // shards
+  for(let i=shards.length-1;i>=0;i--){const s=shards[i];
+    const gone=s.fade<1;if(gone)s.fade-=dtr*1.2;if(s.fade<=0){shards.splice(i,1);continue}
+    const fr=Math.exp(-dt*2.4);s.vx*=fr;s.vy*=fr;s.vr*=Math.exp(-dt*2.2);s.x+=s.vx*dt;s.y+=s.vy*dt;s.rot+=s.vr*dt;
+    const cs=Math.cos(s.rot),sn=Math.sin(s.rot);
+    const path=(ox,oy)=>{x.beginPath();s.pts.forEach((p,k)=>{const px=s.x+ox+p[0]*cs-p[1]*sn,py=s.y+oy+p[0]*sn+p[1]*cs;k?x.lineTo(px,py):x.moveTo(px,py)});x.closePath()};
+    x.globalAlpha=Math.max(0,s.fade);
+    path(5,7);x.fillStyle='rgba(0,0,0,.4)';x.fill();
+    path(0,0);const glint=.5+.5*Math.sin(s.rot*2.3+i);
+    x.fillStyle=`rgba(${190+glint*60|0},${232+glint*20|0},${228+glint*20|0},${.16+.3*glint})`;x.fill();
+    x.lineWidth=1.1;x.strokeStyle=`rgba(255,255,255,${.35+.5*glint})`;x.stroke();
+    x.globalAlpha=1;
+  }
+  drawBalls();
+}
+addEventListener('resize',layout);
+layout();setMode(true);
+requestAnimationFrame(t=>{prev=t;requestAnimationFrame(frame)});
+window.__glass={gs,shatter};
+})();
+</script>
+</body>
+</html>
