@@ -87,7 +87,8 @@ const U={px:gl.getUniformLocation(prog,'px'),aspect:gl.getUniformLocation(prog,'
 const tex=gl.createTexture();
 
 /* ---------------- the film: a thickness field you can stir ---------------- */
-const CELLS=62000;
+const COARSE=matchMedia('(pointer:coarse)').matches;
+let CELLS=COARSE?34000:62000;
 let gw=0,gh=0,N=0,u,v,u0,v0,h,h0,pr,dv,m,mr,px8,flips,holes=0,hm=1,simAspect=1,simT=0;
 let seed=Math.random()*100;
 const G={x:0,y:1,vx:0,vy:0},Gt={x:0,y:1};     // which way is down (springy)
@@ -189,7 +190,7 @@ function step(dt){
   let t=u;u=u0;u0=t;t=v;v=v0;v0=t;
   // project (keep the swirl incompressible, warm-started)
   for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){const i=y*gw+x;dv[i]=-.5*(u[i+1]-u[i-1]+v[i+gw]-v[i-gw])}
-  for(let it=0;it<14;it++)for(let y=1;y<gh-1;y++){let i=y*gw+1;for(let x=1;x<gw-1;x++,i++)pr[i]=(dv[i]+pr[i-1]+pr[i+1]+pr[i-gw]+pr[i+gw])*.25}
+  for(let it=0;it<(COARSE?9:14);it++)for(let y=1;y<gh-1;y++){let i=y*gw+1;for(let x=1;x<gw-1;x++,i++)pr[i]=(dv[i]+pr[i-1]+pr[i+1]+pr[i-gw]+pr[i+gw])*.25}
   for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){const i=y*gw+x;u[i]-=.5*(pr[i+1]-pr[i-1]);v[i]-=.5*(pr[i+gw]-pr[i-gw])}
   // thickness rides the flow and drains downward (thicker drains faster); evaporates
   const drain=4*gh/200,evap=.0035+evapBoost;let sum=0;
@@ -248,7 +249,7 @@ function growHoles(){
 /* ---------------- sound: everything tied to the physics ---------------- */
 let ac=null,master,noiseBuf,stirG,stirF,muted=false,lastPop=0;
 try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(_){}
-function kickAudio(){if(ac&&ac.state!=='running'){try{const p=ac.resume();if(p&&p.catch)p.catch(()=>{})}catch(_){}}}
+function kickAudio(){if(!ac)return;if(ac.state!=='running'){try{const p=ac.resume();if(p&&p.catch)p.catch(()=>{})}catch(_){}}try{const b=ac.createBufferSource();b.buffer=ac.createBuffer(1,1,22050);b.connect(ac.destination);b.start(0)}catch(_){}}
 ['pointerup','touchend','click','keydown'].forEach(n=>addEventListener(n,()=>audioInit(),{passive:true}));
 addEventListener('visibilitychange',()=>{if(!document.hidden)kickAudio()});
 function audioInit(){
@@ -285,7 +286,7 @@ function stirSeg(x0,y0,x1,y1,k){
   for(let s=1;s<=steps;s++){const f=s/steps;splat(ax+dx*f,ay+dy*f,ix/steps*1.6,iy/steps*1.6,sig)}
 }
 cv.addEventListener('pointerdown',e=>{
-  lastInput=performance.now();audioInit();tryMotion();
+  lastInput=performance.now();tryMotion();
   ptr.down=true;ptr.x=ptr.sx=e.clientX;ptr.y=ptr.sy=e.clientY;ptr.t0=performance.now();ptr.travel=0;ptr.drag=false;ptr.has=true;
   try{cv.setPointerCapture(e.pointerId)}catch(_){}
 });
@@ -295,7 +296,7 @@ cv.addEventListener('pointermove',e=>{
   for(const ev of evs){
     const nx=ev.clientX,ny=ev.clientY;
     if(ptr.has&&(ptr.down||e.pointerType==='mouse')){
-      const k=ptr.down?(e.pointerType==='mouse'?1:.8):.3;stirSeg(ptr.x,ptr.y,nx,ny,k);
+      const k=ptr.down?(e.pointerType==='mouse'?1:1.7):.3;stirSeg(ptr.x,ptr.y,nx,ny,k);
       const d=Math.hypot(nx-ptr.x,ny-ptr.y);
       if(ptr.down){ptr.travel+=d;if(ptr.travel>12)ptr.drag=true}
       ptr.speed+=d*(ptr.down?1:.35);
@@ -374,13 +375,16 @@ function readBlow(dt){
 /* ---------------- main loop ---------------- */
 let last=performance.now(),acc=0,vorT=.6,thinT=1.2,dropT=5,popAuto=0,frameN=0;
 function resize(){
-  const dpr=Math.min(devicePixelRatio||1,1.5);
+  const dpr=Math.min(devicePixelRatio||1,COARSE?1:1.5);
   cv.width=Math.round(innerWidth*dpr);cv.height=Math.round(innerHeight*dpr);gl.viewport(0,0,cv.width,cv.height);
   gl.uniform1f(U.aspect,innerWidth/innerHeight);
 }
 let rz=0;addEventListener('resize',()=>{resize();clearTimeout(rz);rz=setTimeout(()=>{const a=innerWidth/innerHeight;if(Math.abs(a/simAspect-1)>.08)initSim()},250)});
+let slowN=0,shrunk=0;
 function frame(now){
-  const dt=Math.min(.05,(now-last)/1000);last=now;frameN++;
+  const rdt=(now-last)/1000;
+  if(frameN>90&&shrunk<2){if(rdt>.026)slowN++;else slowN=Math.max(0,slowN-1);if(slowN>45){slowN=0;shrunk++;CELLS=Math.max(14000,CELLS*.65);initSim()}}
+  const dt=Math.min(.05,rdt);last=now;frameN++;
   const sc=reduce?.4:1;
   // gravity springs toward where it should point
   G.vx+=(Gt.x-G.x)*40*dt;G.vy+=(Gt.y-G.y)*40*dt;const gd=Math.exp(-dt*6);G.vx*=gd;G.vy*=gd;G.x+=G.vx*dt;G.y+=G.vy*dt;

@@ -249,7 +249,7 @@ function renderDust(dt){
 /* ---------- audio ---------- */
 let AC,master,nbuf,wsrc,wf,wg,muted=false;
 try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(_){}
-function kick(){if(AC&&AC.state!=='running'){try{const p=AC.resume();if(p&&p.catch)p.catch(()=>{})}catch(_){}}}
+function kick(){if(!AC)return;if(AC.state!=='running'){try{const p=AC.resume();if(p&&p.catch)p.catch(()=>{})}catch(_){}}try{const b=AC.createBufferSource();b.buffer=AC.createBuffer(1,1,22050);b.connect(AC.destination);b.start(0)}catch(_){}}
 ['pointerup','touchend','click','keydown'].forEach(n=>addEventListener(n,()=>audio(),{passive:true}));
 addEventListener('visibilitychange',()=>{if(!document.hidden)kick()});
 function audio(){
@@ -309,7 +309,7 @@ function stepBreath(dt){
 function pos(e){const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]}
 cv.addEventListener('mousedown',e=>e.preventDefault());
 cv.addEventListener('pointerdown',e=>{
-  audio();cv.setPointerCapture(e.pointerId);const[x,y]=pos(e);ptr.down=true;ptr.in=true;ptr.x=ptr.lx=x;ptr.y=ptr.ly=y;ptr.lt=performance.now();ptr.spd=0;ptr.still=0;ptr.fired=false;ptr.sx=x;ptr.sy=y;lastTouch=ptr.lt;
+  cv.setPointerCapture(e.pointerId);const[x,y]=pos(e);ptr.down=true;ptr.in=true;ptr.x=ptr.lx=x;ptr.y=ptr.ly=y;ptr.lt=performance.now();ptr.spd=0;ptr.still=0;ptr.fired=false;ptr.sx=x;ptr.sy=y;lastTouch=ptr.lt;
   wipeSeg(x,y,x,y,ptr.r,0,false);ghost.on=false;
 });
 cv.addEventListener('pointermove',e=>{
