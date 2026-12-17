@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nothing lasts</title>
+<meta name="claude:search" content="An interactive page where the words on screen are made of tens of thousands of grains of sand. Touch or drag across the letters and they crumble and pour into a pile at the bottom; the words also slowly erode on their own. Type new words and the sand lifts off the pile and rebuilds them; double-click to rewind time. Like an hourglass or falling-sand toy for typography.">
+<style>
+:root{color-scheme:dark;--bg:#0e0d0b;--ink:#d8ccb2}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font:14px/1.45 "Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (max-width:700px){.hud{grid-template-columns:1fr auto;left:14px;right:14px}.mid{grid-column:1/-1;grid-row:2}.hint{display:none}input{width:min(88vw,320px)}}
+</style></head><body>
+<style>
+canvas{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:none;cursor:crosshair}
+.hud{position:fixed;left:24px;right:24px;top:14px;display:grid;grid-template-columns:1fr auto 1fr;align-items:start;gap:16px;pointer-events:none}
+.hud>*{pointer-events:auto}
+.hint{opacity:.45;font-style:italic;text-align:center;font-size:13px;margin-top:6px}
+.mid{display:flex;flex-direction:column;align-items:center}
+.hud .back{justify-self:start}
+.btns{justify-self:end}
+input{background:none;border:0;border-bottom:1px solid #d8ccb244;color:#efe3c6;font:italic 18px/1.2 inherit;font-family:inherit;padding:8px 0;width:min(70vw,320px);outline:none;text-align:center;letter-spacing:.02em}
+input:focus{border-bottom-color:#efe3c6}
+.btns{display:flex;gap:20px}
+button{background:none;border:0;color:var(--ink);font:inherit;font-style:italic;opacity:.55;cursor:pointer;min-height:44px;padding:0 2px}
+a.back{color:var(--ink);font-style:italic;opacity:.55;text-decoration:none;min-height:44px;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+a.back:hover,a.back:focus-visible{opacity:1;outline:none;text-decoration:underline}
+button:hover,button:focus-visible{opacity:1;outline:none;text-decoration:underline}
+</style>
+<canvas id="c" aria-label="Words made of sand"></canvas>
+<div class="hud">
+ <a class="back" href="./" aria-label="Back to all designs">← back</a>
+ <div class="mid"><input id="t" value="nothing lasts" maxlength="40" spellcheck="false" autocomplete="off" aria-label="Words to pour">
+ <div class="hint">Touch the words. They are sand. Write above to pour new ones.</div></div>
+ <div class="btns"><button id="rw">turn time back</button><button id="snd">sound off</button></div>
+</div>
+<script>
+{
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),inp=document.getElementById('t');
+const S=Math.max(2,Math.round(Math.min(innerWidth,innerHeight)/300));
+let W,H,grid,img,buf,grains=[],frame=0,moves=0;
+const BG=(255<<24)|(11<<16)|(13<<8)|14;
+const PAL=[[233,214,170],[219,193,140],[201,170,118],[242,229,198],[186,152,104],[226,200,150],[170,136,92]];
+const cl=v=>v<0?0:v>255?255:v;
+const col=()=>{const p=PAL[Math.random()*PAL.length|0],j=(Math.random()*18-9)|0;return (255<<24)|(cl(p[2]+j)<<16)|(cl(p[1]+j)<<8)|cl(p[0]+j)};
+const FAM='"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif';
+
+function homes(text){
+  const o=document.createElement('canvas');o.width=W;o.height=H;const c=o.getContext('2d');
+  text=text.trim();if(!text)return[];
+  const fit=ls=>{const f=H*0.40/ls.length;c.font=`italic 700 ${f}px ${FAM}`;const m=Math.max(...ls.map(l=>c.measureText(l).width));return Math.min(f,f*W*0.88/m)};
+  let lines=[text],fs=fit(lines);const w=text.split(/\s+/);
+  if(w.length>1){let b=null;for(let k=1;k<w.length;k++){const ls=[w.slice(0,k).join(' '),w.slice(k).join(' ')],f=fit(ls);if(!b||f>b.f)b={f,ls}}if(b.f>fs*1.1){fs=b.f;lines=b.ls}}
+  c.font=`italic 700 ${fs}px ${FAM}`;c.textAlign='center';c.textBaseline='middle';c.fillStyle='#fff';
+  const lh=fs*1.0,y0=H*0.44-(lines.length-1)*lh/2;lines.forEach((l,i)=>c.fillText(l,W/2,y0+i*lh));
+  const d=c.getImageData(0,0,W,H).data,out=[];
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(d[(y*W+x)*4+3]>110)out.push([x,y]);
+  return out;
+}
+function lift(g){if(g.s<2){if(grid[g.y*W+g.x]===g)grid[g.y*W+g.x]=null;g.fx=g.x;g.fy=g.y}}
+function pour(text){
+  const hs=homes(text).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const fixed=grains.filter(g=>g.s!==1),loose=grains.filter(g=>g.s===1).sort(()=>Math.random()-.5);
+  const pool=fixed.concat(loose),use=pool.slice(0,hs.length),extra=pool.slice(hs.length);
+  for(const g of extra){g.hx=-1;if(g.s===0)g.s=1;else if(g.s===2)g.dead=1}
+  while(use.length<hs.length){const g={x:Math.random()*W|0,y:0,fx:0,fy:-Math.random()*H*0.7-4,s:2,c:col(),k:0};g.fx=g.x;grains.push(g);use.push(g)}
+  use.sort((a,b)=>(a.s===2?a.fx:a.x)-(b.s===2?b.fx:b.x));
+  use.forEach((g,i)=>{lift(g);g.hx=hs[i][0];g.hy=hs[i][1];g.s=2;g.d=Math.random()*30|0;g.k=.05+Math.random()*.08});
+  grains=grains.filter(g=>!g.dead);
+}
+function rewind(){for(const g of grains)if(g.s===1&&g.hx>=0){lift(g);g.s=2;g.d=Math.random()*40|0;g.k=.04+Math.random()*.07}}
+function init(){
+  W=Math.ceil(innerWidth/S);H=Math.ceil(innerHeight/S);cv.width=W;cv.height=H;
+  grid=new Array(W*H).fill(null);img=ctx.createImageData(W,H);buf=new Uint32Array(img.data.buffer);
+  grains=[];pour(inp.value);
+}
+function mv(g,i,j,x,y){grid[i]=null;grid[j]=g;g.x=x;g.y=y;moves++}
+function physics(){
+  for(let y=H-2;y>=0;y--){const ltr=(y+frame)&1;for(let k=0;k<W;k++){const x=ltr?k:W-1-k,i=y*W+x,g=grid[i];if(!g||g.s!==1)continue;
+    const b=i+W;if(!grid[b]){mv(g,i,b,x,y+1);continue}
+    const dl=x>0&&!grid[b-1],dr=x<W-1&&!grid[b+1];
+    if(dl&&dr){Math.random()<.5?mv(g,i,b-1,x-1,y+1):mv(g,i,b+1,x+1,y+1)}else if(dl)mv(g,i,b-1,x-1,y+1);else if(dr)mv(g,i,b+1,x+1,y+1)}}
+}
+function step(){
+  frame++;moves=0;physics();physics();
+  for(const g of grains){if(g.s!==2)continue;if(g.d>0){g.d--;continue}
+    const dx=g.hx-g.fx,dy=g.hy-g.fy;g.fx+=dx*g.k+Math.sin(frame*.05+g.hy)*.25*Math.min(1,Math.abs(dy)/40);g.fy+=dy*g.k;moves+=.3;
+    if(Math.abs(dx)+Math.abs(dy)<.7){const i=g.hy*W+g.hx,o=grid[i];if(o&&o!==g)o.dead=1;g.x=g.hx;g.y=g.hy;g.s=0;grid[i]=g}}
+  if(frame%30===0&&grains.some(g=>g.dead))grains=grains.filter(g=>!g.dead);
+  for(let n=0;n<14;n++){const g=grains[Math.random()*grains.length|0];if(g&&g.s===0&&g.y<H-1&&!grid[(g.y+1)*W+g.x])g.s=1}
+  buf.fill(BG);
+  for(const g of grains){if(g.dead)continue;let x,y;if(g.s===2){x=Math.round(g.fx);y=Math.round(g.fy)}else{x=g.x;y=g.y}if(x>=0&&x<W&&y>=0&&y<H)buf[y*W+x]=g.c}
+  ctx.putImageData(img,0,0);
+  if(on)ng.gain.setTargetAtTime(Math.min(.16,moves/7000),ac.currentTime,.06);
+  requestAnimationFrame(step);
+}
+let last=null;
+function touch(px,py){
+  const x=px/innerWidth*W,y=py/innerHeight*H,R=Math.max(5,Math.round(26/S));
+  const pts=[];if(last){const d=Math.hypot(x-last[0],y-last[1]),n=Math.ceil(d/2);for(let i=1;i<=n;i++)pts.push([last[0]+(x-last[0])*i/n,last[1]+(y-last[1])*i/n])}else pts.push([x,y]);
+  for(const [cx,cy] of pts)for(let yy=Math.floor(cy-R);yy<=cy+R;yy++)for(let xx=Math.floor(cx-R);xx<=cx+R;xx++){
+    if(xx<0||yy<0||xx>=W||yy>=H||(xx-cx)**2+(yy-cy)**2>R*R)continue;const g=grid[yy*W+xx];if(g&&g.s===0)g.s=1}
+  last=[x,y];
+}
+cv.addEventListener('pointermove',e=>touch(e.clientX,e.clientY));
+cv.addEventListener('pointerdown',e=>{last=null;touch(e.clientX,e.clientY);wake()});
+cv.addEventListener('pointerleave',()=>last=null);
+cv.addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')last=null});
+cv.addEventListener('dblclick',rewind);
+document.getElementById('rw').addEventListener('click',rewind);
+let tm;inp.addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(()=>pour(inp.value),280)});
+inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();rewind()}});
+addEventListener('keydown',e=>{if(document.activeElement!==inp&&e.key.length===1&&!e.metaKey&&!e.ctrlKey)inp.focus()});
+let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(init,250)});
+let ac,ng,on=false;const sb=document.getElementById('snd');
+function wake(){}
+sb.addEventListener('click',()=>{try{
+  if(!ac){ac=new AudioContext();const len=ac.sampleRate*2,b=ac.createBuffer(1,len,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
+    const s=ac.createBufferSource();s.buffer=b;s.loop=true;const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=3400;f.Q.value=.5;ng=ac.createGain();ng.gain.value=0;s.connect(f).connect(ng).connect(ac.destination);s.start()}
+  on=!on;if(on)ac.resume();else ng.gain.setTargetAtTime(0,ac.currentTime,.05);sb.textContent=on?'sound on':'sound off';
+}catch(e){sb.textContent='no sound here'}});
+init();requestAnimationFrame(step);
+}
+</script>
+</body></html>

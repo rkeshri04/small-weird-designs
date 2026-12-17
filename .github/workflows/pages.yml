@@ -1,0 +1,63 @@
+name: Deploy to GitHub Pages
+
+# Change the layout without touching any file:
+#   - Actions tab → "Deploy to GitHub Pages" → Run workflow → pick layout / columns, or
+#   - Settings → Secrets and variables → Actions → Variables → set LAYOUT (lens|cards) and CARD_COLS (2|3)
+#     then re-run the workflow. Pushes to main use those variables (default: lens, 2).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      layout:
+        description: Home page layout
+        type: choice
+        options: [use repo variable, lens, cards]
+        default: use repo variable
+      cols:
+        description: Cards per row (cards layout only)
+        type: choice
+        options: [use repo variable, "2", "3"]
+        default: use repo variable
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build site (apply layout)
+        env:
+          IN_LAYOUT: ${{ inputs.layout }}
+          IN_COLS: ${{ inputs.cols }}
+          VAR_LAYOUT: ${{ vars.LAYOUT }}
+          VAR_COLS: ${{ vars.CARD_COLS }}
+        run: |
+          pick() { if [ -n "$1" ] && [ "$1" != "use repo variable" ]; then echo "$1"; else echo "$2"; fi; }
+          LAYOUT=$(pick "$IN_LAYOUT" "$VAR_LAYOUT"); LAYOUT=${LAYOUT:-lens}
+          COLS=$(pick "$IN_COLS" "$VAR_COLS"); COLS=${COLS:-2}
+          case "$LAYOUT" in lens|cards) ;; *) echo "bad layout: $LAYOUT"; exit 1;; esac
+          case "$COLS" in 1|2|3|4) ;; *) echo "bad cols: $COLS"; exit 1;; esac
+          mkdir _site
+          cp ./*.html _site/
+          sed -i "s/^const LAYOUT=.*/const LAYOUT=\"$LAYOUT\";/; s/^const CARD_COLS=.*/const CARD_COLS=$COLS;/" _site/index.html
+          grep -n "^const LAYOUT\|^const CARD_COLS" _site/index.html
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

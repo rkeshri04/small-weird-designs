@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Thin skin</title>
+<meta name="claude:search" content="A soap film stretched across the whole screen. Its colours are computed from its thickness (thin-film interference), so every swirl is a map of how thick the soap is. Drag to stir it, tap to pop it, hold still to feed it soap and drops sink while thin black patches rise. Tilt your phone or press arrow keys to change which way is down, and blow into the microphone to make it sway; blow too hard and it bursts. Space dips a fresh film.">
+<!--
+  IDEA: a soap film stretched across your whole screen whose colours are not painted but *computed* from its thickness
+  (thin-film interference). Stir it and you are stirring a thickness map: thick drops sink, thin black patches rise,
+  it drains under whichever way "down" currently is (arrow keys / phone tilt), your breath on the mic sways it,
+  and a tap pops it — the hole races through the thin parts and stalls in the thick.
+  Surprise: hold your finger still and it leaks soap — a swelling drop that falls through the film leaving a rainbow trail.
+-->
+<style>
+:root{color-scheme:dark;--bg:#120f0d;--ink:#efe5cf}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font:15px/1.4 "Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;left:0;top:0;width:100%;height:100%;touch-action:none;cursor:crosshair;transform:scale(1.012);display:block}
+.ui{position:fixed;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;padding:10px 22px;pointer-events:none;text-shadow:0 0 14px #120f0dcc,0 1px 2px #120f0d99}
+.ui>*{pointer-events:auto}
+a.back,button{background:none;border:0;color:var(--ink);font:inherit;font-style:italic;opacity:.62;cursor:pointer;min-height:44px;display:inline-flex;align-items:center;gap:8px;padding:0 2px;text-decoration:none;white-space:nowrap}
+a.back:hover,button:hover,a.back:focus-visible,button:focus-visible{opacity:1;outline:none;text-decoration:underline}
+button[aria-pressed=true]{opacity:1}
+button[aria-pressed=true]::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px #efe5cf33}
+.btns{display:flex;gap:22px}
+.hint{position:fixed;left:0;right:0;bottom:16px;text-align:center;font-style:italic;opacity:.5;pointer-events:none;transition:opacity 2s;text-shadow:0 0 14px #120f0d,0 1px 2px #120f0dcc;padding:0 16px}
+.hint.dim{opacity:.22}
+.nogl{position:fixed;inset:0;display:grid;place-items:center;font-style:italic}
+@media (max-width:700px){.ui{padding:6px 14px}.btns{gap:14px}.hint .k{display:none}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<canvas id="c" aria-label="A soap film. Drag to stir it, tap to pop it."></canvas>
+<div class="ui">
+ <a class="back" href="./" aria-label="Back to all designs">← back</a>
+ <div class="btns">
+  <button id="bDip" title="dip a fresh film (space)">dip</button>
+  <button id="bMic" aria-pressed="false" title="blow on the microphone (b)">blow</button>
+  <button id="bSnd" aria-pressed="true" title="sound (s)">sound</button>
+ </div>
+</div>
+<div class="hint" id="hint">drag to stir · tap to pop · hold still to feed it <span class="k">· arrows to tilt</span></div>
+<script>
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id);
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const cv=$('c');
+const gl=cv.getContext('webgl',{antialias:false,alpha:false,powerPreference:'high-performance'});
+if(!gl){document.body.insertAdjacentHTML('beforeend','<div class="nogl">This one needs WebGL.</div>');return}
+
+/* ---------------- GL: the thickness map -> colour, per pixel ---------------- */
+const VS='attribute vec2 a;varying vec2 uv;void main(){uv=vec2(a.x*.5+.5,.5-a.y*.5);gl_Position=vec4(a,0.,1.);}';
+const FS=`precision highp float;
+varying vec2 uv;uniform sampler2D T;uniform vec2 px;uniform float aspect,time;
+float H(vec2 p){vec4 t=texture2D(T,p);return (t.r*65280.+t.g*255.)/65535.*2.5;}
+float box(vec2 q,vec2 c,vec2 s,float soft){vec2 d=abs(q-c)-s;float sd=length(max(d,0.))+min(max(d.x,d.y),0.);return 1.-smoothstep(-soft,soft,sd);}
+float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){
+  vec4 t=texture2D(T,uv);
+  float h=H(uv);
+  vec2 n=vec2(H(uv+vec2(px.x,0.))-H(uv-vec2(px.x,0.)),H(uv+vec2(0.,px.y))-H(uv-vec2(0.,px.y)));
+  float d=h*620.;
+  vec3 lam=vec3(650.,550.,460.);
+  vec3 c=.5-.5*cos(16.71*d/lam);                 // reflected light, one wavelength per channel
+  float av=dot(c,vec3(.3333));
+  c=mix(vec3(av),c,exp(-d/650.));               // thick films wash out to pastel
+  c=clamp(mix(vec3(av),c,1.05),0.,1.);
+  vec2 q=vec2(uv.x*aspect,uv.y)+n*1.3;           // film surface tilts the reflection
+  float e=.26+.22*(1.-uv.y);
+  e+=1.05*box(q,vec2(.36*aspect+.06*sin(time*.13),.34+.03*sin(time*.07)),vec2(.20*aspect,.15),.22);
+  e+=.60*box(q,vec2(.88*aspect,.60+.05*cos(time*.11)),vec2(.045*aspect,.27),.14);
+  e+=.30*box(q,vec2(.60*aspect,.97),vec2(.5*aspect,.04),.2);
+  vec3 envc=vec3(1.,.95,.88);
+  vec3 bg=vec3(.075,.063,.052)*(1.-.9*dot(uv-.5,uv-.5));
+  float spec=pow(clamp(length(n)*7.,0.,1.),2.);
+  vec3 film=bg+c*e*envc*.85+envc*e*spec*.22;
+  float hole=smoothstep(.3,.7,t.b);
+  float rim=smoothstep(0.,.5,t.b)*(1.-smoothstep(.5,1.,t.b));
+  vec3 col=mix(film,bg*.85,hole)+rim*vec3(.95,.88,.74)*.2;
+  col=1.-exp(-col*1.35);
+  col+=(hash(gl_FragCoord.xy+time)-.5)/200.;
+  gl_FragColor=vec4(col,1.);
+}`;
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(s));return s}
+const prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);gl.useProgram(prog);
+const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const loc=gl.getAttribLocation(prog,'a');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+const U={px:gl.getUniformLocation(prog,'px'),aspect:gl.getUniformLocation(prog,'aspect'),time:gl.getUniformLocation(prog,'time')};
+const tex=gl.createTexture();
+
+/* ---------------- the film: a thickness field you can stir ---------------- */
+const CELLS=62000;
+let gw=0,gh=0,N=0,u,v,u0,v0,h,h0,pr,dv,m,mr,px8,flips,holes=0,hm=1,simAspect=1,simT=0;
+let seed=Math.random()*100;
+const G={x:0,y:1,vx:0,vy:0},Gt={x:0,y:1};     // which way is down (springy)
+const clamp=(x,a,b)=>x<a?a:x>b?b:x;
+
+function hash(x,y){const n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n)}
+function vn(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,sx=xf*xf*(3-2*xf),sy=yf*yf*(3-2*yf);
+  const a=hash(xi,yi),b=hash(xi+1,yi),c=hash(xi,yi+1),d=hash(xi+1,yi+1);return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy}
+function fbm(x,y){let s=0,a=.5;for(let i=0;i<4;i++){s+=a*vn(x,y);x=x*2.03+17;y=y*2.03+7;a*=.5}return s}
+function filmAt(x,y){
+  const nx=x/gh*4+seed,ny=y/gh*4+seed*.7;
+  const wx=fbm(nx+5.2,ny+1.3),wy=fbm(nx+9.1,ny+4.7),n=fbm(nx+3*wx,ny+3*wy);
+  return Math.max(.08,.2+.7*(y/gh)+(n-.5)*1.05);
+}
+function bil(a,x,y){
+  if(x<0)x=0;else if(x>gw-1.001)x=gw-1.001;
+  if(y<0)y=0;else if(y>gh-1.001)y=gh-1.001;
+  const x0=x|0,y0=y|0,fx=x-x0,fy=y-y0,i=y0*gw+x0;
+  return (a[i]*(1-fx)+a[i+1]*fx)*(1-fy)+(a[i+gw]*(1-fx)+a[i+gw+1]*fx)*fy;
+}
+function initSim(){
+  const aspect=innerWidth/Math.max(1,innerHeight);simAspect=aspect;
+  gw=clamp(Math.round(Math.sqrt(CELLS*aspect)),70,520);gh=clamp(Math.round(gw/aspect),70,520);N=gw*gh;
+  const F=()=>new Float32Array(N);
+  u=F();v=F();u0=F();v0=F();h=F();h0=F();pr=F();dv=F();mr=F();m=new Uint8Array(N);flips=new Int32Array(N);px8=new Uint8Array(N*4);
+  holes=0;seed=Math.random()*100;
+  for(let y=0;y<gh;y++)for(let x=0;x<gw;x++)h[y*gw+x]=filmAt(x,y);
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gw,gh,0,gl.RGBA,gl.UNSIGNED_BYTE,px8);
+  gl.uniform2f(U.px,1/gw,1/gh);
+  dipFront=-1;
+  for(let k=0;k<26;k++)vortex(8+Math.random()*(gw-16),8+Math.random()*(gh-16),6+Math.random()*10,(Math.random()<.5?-1:1)*(14+Math.random()*22));
+  for(let k=0;k<80;k++){if(k%5===0)vortex(8+Math.random()*(gw-16),8+Math.random()*(gh-16),6+Math.random()*10,(Math.random()<.5?-1:1)*(10+Math.random()*16));step(1/45)}
+}
+
+/* ---- forces you can apply ---- */
+function vortex(cx,cy,sig,gam){
+  const R=Math.ceil(sig*2.6),x0=Math.max(1,Math.floor(cx-R)),x1=Math.min(gw-2,Math.ceil(cx+R)),y0=Math.max(1,Math.floor(cy-R)),y1=Math.min(gh-2,Math.ceil(cy+R));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const dx=x-cx,dy=y-cy,w=Math.exp(-(dx*dx+dy*dy)/(2*sig*sig))*gam/sig,i=y*gw+x;
+    u[i]-=dy*w;v[i]+=dx*w;
+  }
+}
+function splat(cx,cy,du,dvv,sig){
+  const R=Math.ceil(sig*2.5),x0=Math.max(1,Math.floor(cx-R)),x1=Math.min(gw-2,Math.ceil(cx+R)),y0=Math.max(1,Math.floor(cy-R)),y1=Math.min(gh-2,Math.ceil(cy+R));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const dx=x-cx,dy=y-cy,w=Math.exp(-(dx*dx+dy*dy)/(2*sig*sig)),i=y*gw+x;
+    u[i]+=du*w;v[i]+=dvv*w;
+  }
+}
+function feed(cx,cy,sig,amt){                      // add soap; also heals holes
+  const R=Math.ceil(sig*2.5),x0=Math.max(0,Math.floor(cx-R)),x1=Math.min(gw-1,Math.ceil(cx+R)),y0=Math.max(0,Math.floor(cy-R)),y1=Math.min(gh-1,Math.ceil(cy+R));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const dx=x-cx,dy=y-cy,w=Math.exp(-(dx*dx+dy*dy)/(2*sig*sig)),i=y*gw+x;
+    if(m[i]){if(w>.4){m[i]=0;holes--;h[i]=.5}}
+    else h[i]=Math.min(3.4,h[i]+amt*w);
+  }
+}
+function thin(cx,cy,sig,f){
+  const R=Math.ceil(sig*2.5),x0=Math.max(0,Math.floor(cx-R)),x1=Math.min(gw-1,Math.ceil(cx+R)),y0=Math.max(0,Math.floor(cy-R)),y1=Math.min(gh-1,Math.ceil(cy+R));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const dx=x-cx,dy=y-cy,w=Math.exp(-(dx*dx+dy*dy)/(2*sig*sig)),i=y*gw+x;
+    h[i]*=1-(1-f)*w;
+  }
+}
+function popAt(cx,cy,r,loud){
+  let tot=0;const R=Math.ceil(r+2);
+  for(let y=Math.max(0,Math.floor(cy-R));y<=Math.min(gh-1,Math.ceil(cy+R));y++)for(let x=Math.max(0,Math.floor(cx-R));x<=Math.min(gw-1,Math.ceil(cx+R));x++){
+    const d=Math.hypot(x-cx,y-cy),i=y*gw+x;
+    if(d<=r&&!m[i]){tot+=h[i];h[i]=0;m[i]=1;holes++;u[i]=v[i]=0}
+  }
+  let ring=[];
+  for(let y=Math.max(0,Math.floor(cy-R));y<=Math.min(gh-1,Math.ceil(cy+R));y++)for(let x=Math.max(0,Math.floor(cx-R));x<=Math.min(gw-1,Math.ceil(cx+R));x++){
+    const d=Math.hypot(x-cx,y-cy),i=y*gw+x;if(d>r&&d<=r+1.6&&!m[i])ring.push(i);
+  }
+  for(const i of ring)h[i]+=tot*.7/ring.length;
+  if(loud)popSound(clamp(r/4,.3,1.4));
+}
+
+/* ---- the simulation step: buoyancy → advect → project → drain → holes ---- */
+let evapBoost=0,dipFront=-1;
+function step(dt){
+  simT+=dt;
+  let gdx=G.x,gdy=G.y;const gm=Math.hypot(gdx,gdy);
+  if(gm<.14){if(gm<1e-4){gdx=0;gdy=.14}else{gdx*=.14/gm;gdy*=.14/gm}}
+  const gmag=Math.hypot(gdx,gdy);
+  const B=15*gmag;
+  for(let i=0;i<N;i++){if(m[i])continue;const f=(h[i]-hm)*B*dt;u[i]+=gdx*f;v[i]+=gdy*f}
+  // advect velocity, with air drag
+  const damp=Math.exp(-dt*.75);
+  for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){
+    const i=y*gw+x;
+    if(m[i]){u0[i]=0;v0[i]=0;continue}
+    const bx=x-dt*u[i],by=y-dt*v[i];
+    u0[i]=bil(u,bx,by)*damp;v0[i]=bil(v,bx,by)*damp;
+  }
+  let t=u;u=u0;u0=t;t=v;v=v0;v0=t;
+  // project (keep the swirl incompressible, warm-started)
+  for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){const i=y*gw+x;dv[i]=-.5*(u[i+1]-u[i-1]+v[i+gw]-v[i-gw])}
+  for(let it=0;it<14;it++)for(let y=1;y<gh-1;y++){let i=y*gw+1;for(let x=1;x<gw-1;x++,i++)pr[i]=(dv[i]+pr[i-1]+pr[i+1]+pr[i-gw]+pr[i+gw])*.25}
+  for(let y=1;y<gh-1;y++)for(let x=1;x<gw-1;x++){const i=y*gw+x;u[i]-=.5*(pr[i+1]-pr[i-1]);v[i]-=.5*(pr[i+gw]-pr[i-gw])}
+  // thickness rides the flow and drains downward (thicker drains faster); evaporates
+  const drain=4*gh/200,evap=.0035+evapBoost;let sum=0;
+  for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){
+    const i=y*gw+x;
+    if(m[i]){h0[i]=0;continue}
+    const hh=h[i],s=drain*hh*Math.sqrt(hh);
+    const bx=x-dt*(u[i]+gdx*s),by=y-dt*(v[i]+gdy*s);
+    let val=(bx<0||bx>gw-1||by<0||by>gh-1)?.12:bil(h,bx,by);
+    val-=dt*evap*(.4+val);if(val<0)val=0;
+    h0[i]=val;sum+=val;
+  }
+  t=h;h=h0;h0=t;hm=sum/Math.max(1,N-holes);
+  // dip: a fresh film is pulled up from the bottom edge
+  if(dipFront>=0){
+    const nf=dipFront-dt*gh*.62;
+    const from=Math.max(0,Math.ceil(nf)),to=Math.min(gh-1,Math.ceil(dipFront));
+    for(let y=from;y<=to;y++)for(let x=0;x<gw;x++){const i=y*gw+x;if(m[i]){m[i]=0;holes--}h[i]=filmAt(x,y);mr[i]=0;if(y>0&&y<gh-1&&x>0&&x<gw-1)v[i]=-8}
+    dipFront=nf<0?-1:nf;
+  }
+  // spontaneous pops where the film has gone black
+  for(let k=0;k<50;k++){const i=(Math.random()*N)|0;if(!m[i]&&h[i]<.04&&Math.random()<.0003)popAt(i%gw,(i/gw)|0,1.6,true)}
+  if(dipFront<0){growHoles();growHoles()}
+  for(let i=0;i<N;i++){const d=m[i]-mr[i];if(d!==0)mr[i]+=d*.4}
+}
+function growHoles(){
+  if(!holes)return;
+  let n=0;
+  for(let y=0;y<gh;y++){
+    const ym=y>0,yp=y<gh-1;
+    for(let x=0;x<gw;x++){
+      const i=y*gw+x;if(m[i])continue;
+      const xm=x>0,xp=x<gw-1;
+      const n4=(xm?m[i-1]:0)+(xp?m[i+1]:0)+(ym?m[i-gw]:0)+(yp?m[i+gw]:0);
+      const nd=(ym&&xm?m[i-gw-1]:0)+(ym&&xp?m[i-gw+1]:0)+(yp&&xm?m[i+gw-1]:0)+(yp&&xp?m[i+gw+1]:0);
+      if(!(n4|nd))continue;
+      const f=clamp((1.75-h[i])*.9,0,1);
+      if(f>0&&Math.random()<f*(.5*n4+.28*nd))flips[n++]=i;
+    }
+  }
+  for(let k=0;k<n;k++){
+    const i=flips[k],x=i%gw,y=(i/gw)|0;
+    if(m[i])continue;
+    m[i]=1;holes++;
+    const share=h[i]*.8;h[i]=0;u[i]=v[i]=0;
+    let c=0;const nb=[];
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+      if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;
+      if(xx<0||yy<0||xx>=gw||yy>=gh)continue;const j=yy*gw+xx;if(!m[j]){nb.push(j);c++}
+    }
+    for(const j of nb)h[j]=Math.min(4,h[j]+share/c);
+  }
+  if(n>6&&!reduce)shake=Math.min(7,shake+Math.min(1.4,n*.01));
+}
+
+/* ---------------- sound: everything tied to the physics ---------------- */
+let ac=null,master,noiseBuf,stirG,stirF,muted=false,lastPop=0;
+function audioInit(){
+  if(ac){if(ac.state==='suspended')ac.resume();return}
+  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+  ac=new AC();master=ac.createGain();master.gain.value=muted?0:.55;master.connect(ac.destination);
+  noiseBuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  const s=ac.createBufferSource();s.buffer=noiseBuf;s.loop=true;
+  stirF=ac.createBiquadFilter();stirF.type='bandpass';stirF.frequency.value=500;stirF.Q.value=.9;
+  stirG=ac.createGain();stirG.gain.value=0;s.connect(stirF);stirF.connect(stirG);stirG.connect(master);s.start();
+}
+function popSound(size){
+  if(!ac||muted)return;const now=performance.now();if(now-lastPop<70)return;lastPop=now;
+  const t=ac.currentTime,s=ac.createBufferSource();s.buffer=noiseBuf;
+  const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=1800+Math.random()*2600;f.Q.value=.7;
+  const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.5*Math.min(1,size),t+.002);g.gain.exponentialRampToValueAtTime(.001,t+.05+.05*size);
+  s.connect(f);f.connect(g);g.connect(master);s.start(t,Math.random(),.2);
+  const o=ac.createOscillator(),og=ac.createGain();o.frequency.setValueAtTime(220,t);o.frequency.exponentialRampToValueAtTime(70,t+.09);
+  og.gain.setValueAtTime(.0001,t);og.gain.linearRampToValueAtTime(.25*Math.min(1,size),t+.004);og.gain.exponentialRampToValueAtTime(.0005,t+.12);
+  o.connect(og);og.connect(master);o.start(t);o.stop(t+.14);
+}
+function setMuted(x){muted=x;$('bSnd').setAttribute('aria-pressed',String(!x));if(ac)master.gain.setTargetAtTime(x?0:.55,ac.currentTime,.05)}
+
+/* ---------------- input ---------------- */
+const ptr={down:false,x:0,y:0,sx:0,sy:0,t0:0,travel:0,drag:false,speed:0,has:false};
+let shake=0,lastInput=performance.now();
+const toGrid=(px,py)=>[px/innerWidth*gw,py/innerHeight*gh];
+function stirSeg(x0,y0,x1,y1,k){
+  const [ax,ay]=toGrid(x0,y0),[bx,by]=toGrid(x1,y1);
+  const dx=bx-ax,dy=by-ay,len=Math.hypot(dx,dy);if(len<.05)return;
+  let ix=dx*12*k,iy=dy*12*k;const mag=Math.hypot(ix,iy);if(mag>70){ix*=70/mag;iy*=70/mag}
+  const sig=Math.max(3.2,gw/58),steps=Math.max(1,Math.ceil(len/(sig*.6)));
+  for(let s=1;s<=steps;s++){const f=s/steps;splat(ax+dx*f,ay+dy*f,ix/steps*1.6,iy/steps*1.6,sig)}
+}
+cv.addEventListener('pointerdown',e=>{
+  lastInput=performance.now();audioInit();tryMotion();
+  ptr.down=true;ptr.x=ptr.sx=e.clientX;ptr.y=ptr.sy=e.clientY;ptr.t0=performance.now();ptr.travel=0;ptr.drag=false;ptr.has=true;
+  try{cv.setPointerCapture(e.pointerId)}catch(_){}
+});
+cv.addEventListener('pointermove',e=>{
+  const nx=e.clientX,ny=e.clientY;
+  if(ptr.has&&(ptr.down||e.pointerType==='mouse')){
+    const k=ptr.down?1:.3;stirSeg(ptr.x,ptr.y,nx,ny,k);
+    const d=Math.hypot(nx-ptr.x,ny-ptr.y);
+    if(ptr.down){ptr.travel+=d;if(ptr.travel>12)ptr.drag=true}
+    ptr.speed+=d*(ptr.down?1:.35);
+  }
+  ptr.x=nx;ptr.y=ny;ptr.has=true;lastInput=performance.now();
+});
+const up=e=>{
+  if(!ptr.down)return;ptr.down=false;
+  if(!ptr.drag&&performance.now()-ptr.t0<280){const [gx,gy]=toGrid(e.clientX,e.clientY);popAt(gx,gy,Math.max(2.2,gw/120),true);if(!reduce)shake=Math.min(7,shake+3)}
+};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',()=>{ptr.down=false});
+cv.addEventListener('pointerleave',()=>{if(!ptr.down)ptr.has=false});
+const dirs={ArrowDown:[0,1],ArrowUp:[0,-1],ArrowLeft:[-1,0],ArrowRight:[1,0]};
+addEventListener('keydown',e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey)return;
+  lastInput=performance.now();
+  if(dirs[e.key]){e.preventDefault();audioInit();Gt.x=dirs[e.key][0];Gt.y=dirs[e.key][1];motionLive=false}
+  else if(e.key===' '){e.preventDefault();audioInit();dip()}
+  else if(e.key==='g'||e.key==='G'){Gt.x=0;Gt.y=1}
+  else if(e.key==='s'||e.key==='S'){setMuted(!muted)}
+  else if(e.key==='b'||e.key==='B'){toggleMic()}
+});
+function dip(){if(dipFront<0)dipFront=gh+2}
+$('bDip').onclick=()=>{audioInit();dip()};
+$('bSnd').onclick=()=>{audioInit();setMuted(!muted)};
+$('bMic').onclick=()=>toggleMic();
+// phone tilt = which way is down
+let motionLive=false,motionAsked=false;
+function onOrient(e){
+  if(e.beta==null||e.gamma==null)return;
+  const b=e.beta*Math.PI/180,g=e.gamma*Math.PI/180;
+  let x=Math.sin(g),y=Math.sin(b)*Math.cos(g);
+  const a=(screen.orientation&&screen.orientation.angle)||0;
+  if(a===90){[x,y]=[y,-x]}else if(a===270){[x,y]=[-y,x]}else if(a===180){x=-x;y=-y}
+  Gt.x=x;Gt.y=y;motionLive=true;
+}
+function tryMotion(){
+  if(motionAsked||!matchMedia('(pointer:coarse)').matches)return;motionAsked=true;
+  try{
+    if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function')
+      DeviceOrientationEvent.requestPermission().then(r=>{if(r==='granted')addEventListener('deviceorientation',onOrient)}).catch(()=>{});
+    else addEventListener('deviceorientation',onOrient);
+  }catch(_){}
+}
+
+/* ---- breath: the microphone, as wind ---- */
+let an=null,fd=null,micOn=false,blow=0,floorDb=-90,blowHold=0;
+async function toggleMic(){
+  const b=$('bMic');audioInit();
+  if(micOn){micOn=false;b.setAttribute('aria-pressed','false');b.textContent='blow';return}
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    if(!ac)audioInit();
+    const src=ac.createMediaStreamSource(s);an=ac.createAnalyser();an.fftSize=1024;an.smoothingTimeConstant=.25;src.connect(an);
+    fd=new Float32Array(an.frequencyBinCount);micOn=true;floorDb=-90;
+    b.setAttribute('aria-pressed','true');b.textContent='blow on me';
+    $('hint').textContent='breathe on the film · gently';
+  }catch(_){b.textContent='no mic';setTimeout(()=>{b.textContent='blow'},2200)}
+}
+function readBlow(dt){
+  if(!micOn||!an){blow*=Math.exp(-dt*6);return}
+  an.getFloatFrequencyData(fd);
+  const binHz=ac.sampleRate/an.fftSize;let s=0,c=0;
+  for(let i=1;i<Math.min(fd.length,Math.ceil(320/binHz));i++){s+=Math.pow(10,Math.max(-140,fd[i])/10);c++}
+  const db=10*Math.log10(s/Math.max(1,c)+1e-14);
+  floorDb=db<floorDb?db:floorDb+(db-floorDb)*.0008;
+  const own=(performance.now()-lastPop<500)||(ptr.speed>60&&!muted);
+  floorDb=db<floorDb?db:floorDb+(db-floorDb)*.004;
+  const raw=own?0:clamp((db-floorDb-15)/28,0,1);
+  blow+=(raw-blow)*(raw>blow?.55:.08);
+}
+
+/* ---------------- main loop ---------------- */
+let last=performance.now(),acc=0,vorT=.6,thinT=1.2,dropT=5,popAuto=0,frameN=0;
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,1.5);
+  cv.width=Math.round(innerWidth*dpr);cv.height=Math.round(innerHeight*dpr);gl.viewport(0,0,cv.width,cv.height);
+  gl.uniform1f(U.aspect,innerWidth/innerHeight);
+}
+let rz=0;addEventListener('resize',()=>{resize();clearTimeout(rz);rz=setTimeout(()=>{const a=innerWidth/innerHeight;if(Math.abs(a/simAspect-1)>.08)initSim()},250)});
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;frameN++;
+  const sc=reduce?.4:1;
+  // gravity springs toward where it should point
+  G.vx+=(Gt.x-G.x)*40*dt;G.vy+=(Gt.y-G.y)*40*dt;const gd=Math.exp(-dt*6);G.vx*=gd;G.vy*=gd;G.x+=G.vx*dt;G.y+=G.vy*dt;
+  readBlow(dt);
+  // the film is never still: swirls, black patches that rise, the odd heavy drop
+  vorT-=dt*sc;if(vorT<0){vorT=.7+Math.random()*.9;vortex(6+Math.random()*(gw-12),6+Math.random()*(gh-12),5+Math.random()*9,(Math.random()<.5?-1:1)*(8+Math.random()*14))}
+  thinT-=dt*sc;if(thinT<0){thinT=1.6+Math.random()*2;thin(6+Math.random()*(gw-12),gh*(.35+Math.random()*.6),3+Math.random()*3,.18)}
+  dropT-=dt*sc;if(dropT<0){dropT=6+Math.random()*5;feed(6+Math.random()*(gw-12),gh*(.05+Math.random()*.3),3,1.4)}
+  // breath
+  if(blow>.06){
+    const n=Math.ceil(blow*4);
+    for(let k=0;k<n;k++)vortex(4+Math.random()*(gw-8),4+Math.random()*(gh-8),3+Math.random()*5,(Math.random()<.5?-1:1)*blow*38);
+    evapBoost=blow*.12;
+    if(blow>.9){blowHold+=dt;if(blowHold>.7){blowHold=0;for(let k=0;k<5;k++){let tries=40,i;do{i=(Math.random()*N)|0}while(tries--&&(m[i]||h[i]>.7));if(!m[i])popAt(i%gw,(i/gw)|0,2.4,true)}}}else blowHold=Math.max(0,blowHold-dt);
+  }else{evapBoost=0;blowHold=0}
+  // a finger held still leaks soap
+  if(ptr.down&&!ptr.drag&&performance.now()-ptr.t0>340){const [gx,gy]=toGrid(ptr.x,ptr.y);feed(gx,gy,Math.max(3,gw/90),3.2*dt*60/60)}
+  // film that has mostly burst is dipped again
+  if(holes/N>.4&&dipFront<0){popAuto+=dt;if(popAuto>1.8){popAuto=0;dip()}}else popAuto=0;
+  acc+=dt*sc;let n=0;while(acc>=1/60&&n<2){step(1/60);acc-=1/60;n++}if(acc>1/60)acc=0;
+  // sound of fingers on film
+  ptr.speed*=Math.exp(-dt*8);
+  if(ac&&!muted){const lv=clamp(ptr.speed/900,0,1);stirG.gain.setTargetAtTime(lv*lv*.16,ac.currentTime,.04);stirF.frequency.setTargetAtTime(380+lv*1500,ac.currentTime,.05)}
+  // pack thickness (16-bit across two channels) + hole mask into the texture
+  for(let i=0,j=0;i<N;i++,j+=4){
+    let q=h[i]*(1/2.5);q=q<0?0:q>1?1:q;q=(q*65535+.5)|0;
+    px8[j]=q>>8;px8[j+1]=q&255;px8[j+2]=(mr[i]*255+.5)|0;px8[j+3]=255;
+  }
+  gl.bindTexture(gl.TEXTURE_2D,tex);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gw,gh,gl.RGBA,gl.UNSIGNED_BYTE,px8);
+  gl.uniform1f(U.time,simT);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  if(shake>.05){cv.style.transform=`translate(${(Math.random()-.5)*shake}px,${(Math.random()-.5)*shake}px) scale(1.012)`;shake*=.86}
+  else if(shake){shake=0;cv.style.transform='scale(1.012)'}
+  if(now-lastInput>14000)$('hint').classList.add('dim');else $('hint').classList.remove('dim');
+  requestAnimationFrame(frame);
+}
+resize();initSim();
+window.__thin={step,popAt,get holes(){return holes},get gw(){return gw}};
+requestAnimationFrame(t=>{last=t;frame(t)});
+})();
+</script>
+</body></html>

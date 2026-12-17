@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Designs</title>
+<style>
+:root{--paper:#e8e6df;--ink:#0f0f0e;--hot:#ff3d1f;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--paper)}
+body{margin:0;min-height:100vh;color:var(--ink);background:var(--paper);font:500 14px/1.4 "Helvetica Neue",Helvetica,Arial,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+.bar,.intro,.ticker{flex-shrink:0}
+a{color:inherit;text-decoration:none}
+::selection{background:var(--hot);color:#fff}
+
+.bar{display:grid;grid-template-columns:1fr auto 1fr;gap:16px;padding:14px clamp(14px,2.4vw,32px);font:11px/1 var(--mono);text-transform:uppercase;letter-spacing:.06em;border-bottom:1.5px solid var(--ink);position:relative;z-index:5;background:var(--paper)}
+.bar span:last-child{text-align:right}
+.bar i{display:inline-block;width:8px;height:8px;background:var(--hot);border-radius:50%;margin-right:8px;animation:b 1s steps(2) infinite}
+@keyframes b{50%{opacity:0}}
+
+.intro{padding:clamp(20px,3vw,40px) clamp(14px,2.4vw,32px) 0;display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap}
+.intro p{margin:0;max-width:28ch;font:11px/1.5 var(--mono);text-transform:uppercase;letter-spacing:.04em}
+.intro p b{background:var(--ink);color:var(--paper);padding:1px 5px;font-weight:400}
+.big{font:900 clamp(15px,2vw,26px)/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:-.03em;text-transform:uppercase}
+
+.intro{padding-bottom:clamp(20px,4vw,56px)}
+.list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;border-top:1.5px solid var(--ink);position:relative;z-index:2;scrollbar-width:thin;scrollbar-color:var(--ink) transparent}
+.row{display:grid;grid-template-columns:clamp(40px,6vw,90px) 1fr auto;align-items:baseline;gap:16px;
+ padding:clamp(8px,1.2vw,18px) clamp(14px,2.4vw,32px);border-bottom:1.5px solid var(--ink);position:relative;overflow:hidden;
+ transition:opacity .25s,color .25s}
+.row::before{content:"";position:absolute;inset:0;background:var(--ink);transform:scaleY(0);transform-origin:bottom;transition:transform .35s cubic-bezier(.7,0,.2,1);z-index:-1}
+.row{isolation:isolate}
+.list:hover .row:not(:hover){opacity:.22}
+.row:hover{color:var(--paper)}
+.row:hover::before{transform:scaleY(1);transform-origin:top}
+.row .n{font:12px var(--mono)}
+.row .t{font:900 clamp(52px,13.5vw,230px)/.86 "Helvetica Neue","Arial Black",Arial,sans-serif;letter-spacing:-.065em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:clip;padding:.04em 0 .02em}
+.row .t u{text-decoration:none;display:inline-block;transition:transform .45s cubic-bezier(.2,.9,.2,1.2)}
+.row:hover .t u{transform:translateY(-.06em)}
+.row:hover .t u:nth-child(odd){transform:translateY(.05em)}
+.row .m{font:11px/1.5 var(--mono);text-transform:uppercase;text-align:right;letter-spacing:.04em;align-self:end;padding-bottom:.6em}
+.row .m em{display:block;font-style:normal;color:var(--hot)}
+.row .arrow{display:inline-block;transition:transform .3s}
+.row:hover .arrow{transform:translate(4px,-4px)}
+
+.ghost{cursor:default}
+.ghost .t{color:transparent;-webkit-text-stroke:1.5px var(--ink);opacity:.5}
+.ghost::before{display:none}
+.list:hover .ghost:not(:hover){opacity:.1}
+.ghost:hover{color:var(--ink)}
+
+.ticker{overflow:hidden;white-space:nowrap;background:var(--hot);color:var(--ink);border-bottom:1.5px solid var(--ink);font:900 clamp(18px,3vw,34px)/1 "Helvetica Neue",Arial,sans-serif;text-transform:uppercase;letter-spacing:-.03em;padding:12px 0;position:relative;z-index:2}
+.ticker div{display:inline-block;animation:tick 28s linear infinite}
+@keyframes tick{to{transform:translateX(-50%)}}
+footer{padding:14px clamp(14px,2.4vw,32px) 24px;font:11px/1.5 var(--mono);text-transform:uppercase;letter-spacing:.04em;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;position:relative;z-index:2}
+
+/* ———— the lens: a live window that chases the cursor ———— */
+.lens{position:fixed;left:0;top:0;z-index:20;width:clamp(260px,26vw,420px);aspect-ratio:16/10;pointer-events:none;
+ background:#000;border:1.5px solid var(--ink);box-shadow:8px 8px 0 var(--ink);will-change:transform;
+ transition:width .5s cubic-bezier(.2,.9,.2,1),box-shadow .3s,opacity .3s;overflow:hidden}
+.lens.hot{width:clamp(320px,36vw,600px)}
+.lens.open{width:100vw!important;height:100vh;aspect-ratio:auto;box-shadow:none;border:0;transition:width .75s cubic-bezier(.7,0,.2,1),height .75s cubic-bezier(.7,0,.2,1)}
+.lens .pane{position:absolute;inset:0;opacity:0;transition:opacity .2s}
+.lens .pane.on{opacity:1}
+.lens iframe{position:absolute;left:0;top:0;width:1440px;height:900px;border:0;transform-origin:0 0;background:#000}
+.lens .tag{position:absolute;left:0;top:0;z-index:2;background:var(--hot);color:var(--ink);font:11px/1 var(--mono);padding:5px 7px;text-transform:uppercase;letter-spacing:.05em}
+.lens .live{position:absolute;right:8px;top:8px;z-index:2;font:10px/1 var(--mono);color:#fff;mix-blend-mode:difference;text-transform:uppercase}
+.lens .live::before{content:"● ";color:var(--hot)}
+.lens.open .tag,.lens.open .live{display:none}
+
+.peek{display:none}
+.m-only{display:none}
+
+/* phones / touch: no cursor to chase, so every row carries its own live window,
+   tilted like a pinned polaroid, that pans as you scroll past it */
+@media (hover:none),(max-width:700px){
+ .lens{display:none}
+ .m-only{display:inline}.d-only{display:none}
+ .bar{grid-template-columns:1fr auto;padding:12px 16px}.bar span:nth-child(2){display:none}
+ .intro{padding:16px 16px 14px;gap:10px}
+ .intro p{max-width:none}
+ .list{border-top-width:1.5px}
+ .list:hover .row:not(:hover){opacity:1}
+ .row{grid-template-columns:1fr auto;grid-template-areas:"n m" "t t" "p p";gap:4px 12px;padding:16px 16px 30px;overflow:visible;align-items:start}
+ .row::before{display:none}
+ .row:hover{color:var(--ink)}
+ .row .n{grid-area:n}
+ .row .m{grid-area:m;padding:0;font-size:10px}
+ .row .t{grid-area:t;white-space:normal;overflow:visible;font-size:clamp(52px,19vw,130px);line-height:.84;letter-spacing:-.06em;padding:.02em 0}
+ .row .t .w{display:inline-block;white-space:nowrap}
+ .peek{display:block;grid-area:p;position:relative;aspect-ratio:4/3;margin:14px 8px 0 0;overflow:hidden;background:#000;
+  border:1.5px solid var(--ink);box-shadow:6px 6px 0 var(--ink);transform:rotate(-1.4deg);-webkit-tap-highlight-color:transparent}
+ .row:nth-of-type(even) .peek{transform:rotate(1.4deg)}
+ .peek iframe{position:absolute;left:0;top:0;width:1440px;height:900px;border:0;transform-origin:0 0;pointer-events:none;background:#000}
+ .peek .tag{position:absolute;left:0;top:0;z-index:2;background:var(--hot);color:var(--ink);font:10px/1 var(--mono);padding:5px 7px;text-transform:uppercase;letter-spacing:.05em}
+ .peek .live{position:absolute;right:8px;top:8px;z-index:2;font:10px/1 var(--mono);color:#fff;mix-blend-mode:difference;text-transform:uppercase}
+ .peek .live::before{content:"● ";color:var(--hot)}
+ .peek .go{position:absolute;right:0;bottom:0;z-index:2;background:var(--ink);color:var(--paper);font:11px/1 var(--mono);padding:8px 10px;text-transform:uppercase;letter-spacing:.05em}
+ .row:active .peek{transform:scale(.98)}
+ .ghost .t{-webkit-text-stroke-width:1px}
+ .ticker{font-size:18px;padding:9px 0}
+}
+/* ———— cards layout: every piece is its own live card (LAYOUT="cards") ———— */
+body.cards .lens{display:none}
+body.cards .list{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:clamp(16px,2.2vw,32px);padding:clamp(14px,2.4vw,32px) clamp(14px,2.4vw,32px) clamp(20px,3vw,40px);align-content:start;align-items:stretch;grid-auto-rows:max-content}
+body.cards .list:hover .row:not(:hover){opacity:.4}
+body.cards .row{display:grid;grid-template-columns:auto 1fr;grid-template-areas:"n m" "p p" "t t";gap:10px 12px;align-items:start;
+ padding:12px 12px 16px;border:1.5px solid var(--ink);background:var(--paper);box-shadow:6px 6px 0 var(--ink);overflow:clip;min-height:min-content;
+ transition:opacity .25s,color .25s,transform .3s cubic-bezier(.2,.9,.2,1),box-shadow .25s;will-change:transform}
+body.cards .row::before{display:block}
+body.cards .row:hover{color:var(--paper);box-shadow:10px 10px 0 var(--hot)}
+body.cards .row .n{grid-area:n}
+body.cards .row .m{grid-area:m;padding:0;font-size:10px}
+body.cards .row .t{grid-area:t;white-space:normal;overflow:visible;font-size:clamp(24px,calc(100vw / var(--cols,2) * .11),72px);line-height:.88;letter-spacing:-.05em;padding:.02em 0 0}
+body.cards .row .t .w{display:inline-block;white-space:nowrap}
+body.cards .row .t u{pointer-events:none}
+body.cards .peek{display:block;grid-area:p;position:relative;height:clamp(130px,calc(50dvh - 290px),460px);margin:0;overflow:hidden;background:#000;border:1.5px solid var(--ink);box-shadow:none}
+body.cards .row .peek{transform:none}
+body.cards .row:hover .peek{border-color:var(--paper)}
+body.cards .peek iframe{position:absolute;left:0;top:0;width:1440px;height:900px;border:0;transform-origin:0 0;pointer-events:none;background:#000}
+body.cards .peek .tag{display:none}
+body.cards .peek .live{position:absolute;right:8px;top:8px;z-index:2;font:10px/1 var(--mono);color:#fff;mix-blend-mode:difference;text-transform:uppercase}
+body.cards .peek .live::before{content:"● ";color:var(--hot)}
+body.cards .peek .go{position:absolute;right:0;bottom:0;z-index:2;background:var(--ink);color:var(--paper);font:11px/1 var(--mono);padding:8px 10px;text-transform:uppercase;letter-spacing:.05em;transform:translateY(100%);transition:transform .3s cubic-bezier(.2,.9,.2,1)}
+body.cards .row:hover .peek .go{transform:none}
+body.cards .intro{padding-bottom:clamp(10px,1.6vw,22px)}
+body.cards .list{padding-top:clamp(14px,2vw,26px)}
+body.cards .row .t{font-size:clamp(22px,calc(100vw / var(--cols,2) * .085),56px)}
+@media (max-width:640px){body.cards .peek{height:auto;aspect-ratio:16/10}}
+body.cards .ghost{border-style:dashed;box-shadow:none;min-height:200px}
+body.cards .ghost:hover{box-shadow:none;color:var(--ink)}
+body.cards .ghost .t{grid-area:p;align-self:center}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+
+<div class="bar"><span><i></i>Designs</span><span id="clock"></span><span id="count"></span></div>
+
+<div class="intro">
+  <div class="big">Random designs<br>I made. All live.</div>
+  <p><span class="d-only">Move over a title. <b>Peek</b> at the real page. Click to fall into it.</span><span class="m-only">Scroll. <b>Peek</b> through each window. Tap to fall in.</span></p>
+</div>
+
+<nav class="list" id="list"></nav>
+<div class="ticker"><div id="tick"></div></div>
+
+<div class="lens" id="lens"><span class="tag" id="ltag"></span><span class="live">live</span></div>
+
+<script>
+/* ============ PROJECTS — add new designs here ============
+   file  : html file path       focus : [x,y] 0–1 part of page shown in the lens
+   zoom  : 1 = whole page, higher = closer      tag : short label  */
+const PROJECTS = [
+  { title:"Dust remembers", file:"dust-remembers.html", tag:"canvas · time", year:"2026",
+    note:"A desk that counts the time you were away", focus:[.5,.47], zoom:1.35 },
+  { title:"Thin skin", file:"thin-skin.html", tag:"webgl · soap", year:"2026",
+    note:"A soap film you can blow on", focus:[.5,.45], zoom:1.25 },
+  { title:"Nothing lasts", file:"nothing-lasts.html", tag:"canvas · sand", year:"2026",
+    note:"Words made of sand", focus:[.5,.5], zoom:1.8 },
+];
+/* ========================================================== */
+
+/* LAYOUT : "lens"  = big titles, a live window chases your cursor
+            "cards" = no titles-with-lens; every piece is its own live card in a grid
+   CARD_COLS : cards per row on wide screens (2 → 2x2, 3 → one row of three). Auto-drops to 2 / 1 on small screens. */
+const LAYOUT="lens";
+const CARD_COLS=2;
+
+// on GitHub Pages "thin-skin.html" is also served as "/thin-skin", so show the clean link there
+// (local servers like Live Server don't do that, so locally keep .html)
+const pageUrl=f=>encodeURI(/\.github\.io$/.test(location.hostname)?f.replace(/\.html$/,''):f);
+const CARDS=LAYOUT==="cards";
+document.body.classList.toggle('cards',CARDS);
+const W=1440,H=900;
+const list=document.getElementById('list'), lens=document.getElementById('lens'), ltag=document.getElementById('ltag');
+const panes=[],peeks=[]; let active=0, hovering=false, opening=false, zoomNow=[];
+
+PROJECTS.forEach((p,i)=>{
+  const a=document.createElement('a'); a.className='row'; a.href=pageUrl(p.file);
+  a.innerHTML=`<span class="n">${String(i+1).padStart(2,'0')}</span>
+    <span class="t">${p.title.split(' ').map(w=>`<span class="w">${[...w].map(c=>`<u>${c}</u>`).join('')}</span>`).join(' ')}</span>
+    <span class="m"><em>${p.note||''}</em>${p.tag} · ${p.year} <span class="arrow">↗</span></span>
+    <div class="peek"><span class="tag">${String(i+1).padStart(2,'0')} — ${p.title}</span><span class="live">live</span><span class="go"><span class="m-only">tap</span><span class="d-only">open</span> ↗</span></div>`;
+  list.appendChild(a);
+  const o={p,el:a.querySelector('.peek'),px:.5,py:.5,tx:.5,ty:.5,z:p.zoom||1.5,hov:false,locked:false};
+  peeks.push(o);
+  if(!CARDS){
+    const pane=document.createElement('div'); pane.className='pane';
+    pane.innerHTML=`<iframe tabindex="-1" aria-hidden="true" title="${p.title}" src="${pageUrl(p.file)}"></iframe>`;
+    lens.appendChild(pane); panes.push(pane); zoomNow.push(p.zoom||1.5);
+  }
+
+  a.addEventListener('pointerenter',()=>{hovering=true;o.hov=true;setActive(i);lens.classList.add('hot')});
+  a.addEventListener('pointerleave',()=>{hovering=false;o.hov=false;lens.classList.remove('hot');if(CARDS)a.style.transform=''});
+  if(CARDS)a.addEventListener('pointermove',e=>{
+    const r=a.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+    o.tx=x;o.ty=y;
+    if(e.pointerType==='mouse'&&!o.locked)a.style.transform=`perspective(900px) rotateX(${(.5-y)*5}deg) rotateY(${(x-.5)*7}deg) translateY(-4px)`;
+  });
+  a.addEventListener('click',e=>{
+    if(e.metaKey||e.ctrlKey||e.shiftKey)return; e.preventDefault(); if(opening)return; opening=true;
+    if(mq.matches||CARDS){expandPeek(o,a.href);return}
+    // the lens swells from where it is to fill the screen, then we hand over to the real page
+    lens.style.transform=`translate(0px,0px) rotate(0deg)`; lens.classList.add('open'); lens.classList.remove('hot');
+    setTimeout(()=>location.href=a.href,780);
+  });
+});
+// empty slot — shows where the next one lands
+const g=document.createElement('div'); g.className='row ghost';
+g.innerHTML=`<span class="n">${String(PROJECTS.length+1).padStart(2,'0')}</span><span class="t">Next one</span><span class="m"><em>Empty slot</em>coming soon</span>`;
+list.appendChild(g);
+
+/* ---- phone mode ---- */
+const mq=matchMedia('(hover:none),(max-width:700px)');
+function layoutPeek(o,prog,zoom,progY=prog){
+  const f=o.el.querySelector('iframe'); if(!f)return;
+  const w=o.el.clientWidth,h=o.el.clientHeight; if(!w)return;
+  const s=Math.max(w/W,h/H)*zoom,[fx,fy]=o.p.focus||[.5,.5],cl=(v,m)=>Math.min(0,Math.max(m,v));
+  let ox=cl(w/2-fx*W*s,w-W*s),oy=cl(h/2-fy*H*s,h-H*s);
+  ox=cl(ox-(prog-.5)*(W*s-w)*.9,w-W*s); oy=cl(oy-(progY-.5)*(H*s-h)*.5,h-H*s);
+  f.style.transform=`translate(${ox}px,${oy}px) scale(${s})`;
+}
+// cards: idle cards drift on their own; hovered cards zoom out a touch and pan with the cursor
+function cardsLoop(t){
+  peeks.forEach((o,i)=>{
+    if(o.locked)return;
+    const z0=o.p.zoom||1.5,
+      tx=o.hov?o.tx:.5+Math.sin(t/2600+i*1.7)*.22, ty=o.hov?o.ty:.5+Math.cos(t/3100+i)*.2,
+      goal=o.hov?Math.max(1,z0*.8):z0;
+    o.px+=(tx-o.px)*.08; o.py+=(ty-o.py)*.08; o.z+=(goal-o.z)*.08;
+    layoutPeek(o,o.px,o.z,o.py);
+  });
+  requestAnimationFrame(cardsLoop);
+}
+function setCols(){
+  list.style.setProperty('--cols',innerWidth<640?1:innerWidth<1000?Math.min(CARD_COLS,2):CARD_COLS);
+}
+// lens layout: shrink each big title just enough that the whole name fits its row
+function fitTitles(){
+  list.querySelectorAll('.row .t').forEach(t=>{
+    if(CARDS||mq.matches){t.style.fontSize='';return}
+    const cap=Math.min(230,Math.max(52,innerWidth*.135));
+    t.style.fontSize='100px';
+    const rg=document.createRange(); rg.selectNodeContents(t);
+    const w=rg.getBoundingClientRect().width||1;
+    t.style.fontSize=Math.min(cap,100*(t.clientWidth-4)/w)+'px';
+  });
+}
+function updatePeeks(){
+  if(!mq.matches||CARDS)return; const lr=list.getBoundingClientRect();
+  peeks.forEach(o=>{const r=o.el.getBoundingClientRect();
+    layoutPeek(o,Math.max(0,Math.min(1,(r.top+r.height/2-lr.top)/lr.height)),o.p.zoom||1.5)});
+}
+function ensurePeeks(){
+  if(!mq.matches&&!CARDS)return;
+  peeks.forEach(o=>{if(o.el.querySelector('iframe'))return;
+    const f=document.createElement('iframe');f.tabIndex=-1;f.setAttribute('aria-hidden','true');f.title=o.p.title;f.loading='lazy';f.src=pageUrl(o.p.file);o.el.insertBefore(f,o.el.firstChild)});
+  updatePeeks();
+}
+function expandPeek(o,href){
+  const el=o.el,row=el.closest('.row'); o.locked=true;
+  // free the peek from the card's tilt / stacking so it can grow over everything
+  Object.assign(row.style,{transition:'none',transform:'none',willChange:'auto',zIndex:50});
+  list.style.zIndex=30;
+  const r=el.getBoundingClientRect();
+  Object.assign(el.style,{position:'fixed',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px',margin:0,zIndex:60,aspectRatio:'auto',transform:'none',boxShadow:'none'});
+  el.querySelectorAll('.tag,.live,.go').forEach(x=>x.style.display='none');
+  el.getBoundingClientRect();
+  el.style.transition='left .7s cubic-bezier(.7,0,.2,1),top .7s cubic-bezier(.7,0,.2,1),width .7s cubic-bezier(.7,0,.2,1),height .7s cubic-bezier(.7,0,.2,1),border-width .7s';
+  Object.assign(el.style,{left:0,top:0,width:'100vw',height:'100dvh',borderWidth:0});
+  const t=performance.now(),z=o.p.zoom||1.5;
+  (function lp(){const k=Math.min(1,(performance.now()-t)/700),e=1-Math.pow(1-k,3);layoutPeek(o,.5,z+(1-z)*e);if(k<1)requestAnimationFrame(lp)})();
+  setTimeout(()=>location.href=href,760);
+}
+list.addEventListener('scroll',updatePeeks,{passive:true});
+addEventListener('resize',()=>{updatePeeks();fitTitles();setCols()});
+mq.addEventListener('change',()=>{ensurePeeks();fitTitles()});
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+
+function setActive(i){if(CARDS)return;active=i;panes.forEach((p,j)=>p.classList.toggle('on',j===i));ltag.textContent=String(i+1).padStart(2,'0')+' — '+PROJECTS[i].title}
+setActive(0);ensurePeeks();setCols();fitTitles();
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fitTitles);
+if(CARDS)document.querySelector('.d-only').innerHTML='Hover a card. <b>Peek</b> at the real page. Click to fall into it.';
+
+document.getElementById('count').textContent=String(PROJECTS.length).padStart(2)+(PROJECTS.length===1?' piece':' pieces');
+document.getElementById('tick').innerHTML=Array(12).fill('Make more things ✺ ').join('');
+const clk=()=>document.getElementById('clock').textContent=new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true});clk();setInterval(clk,1000);
+
+// lens physics: follows cursor with lag, tilts with velocity; rests at the right edge when idle
+let mx=innerWidth*.72,my=innerHeight*.45,x=mx,y=my,rot=0,t0=0;
+addEventListener('pointermove',e=>{mx=e.clientX;my=e.clientY});
+function frame(){
+  const L=lens.offsetWidth,Hh=lens.offsetHeight;
+  if(!opening){
+    const tx=hovering?mx+L*.12+20:innerWidth-L*.6-20+Math.sin(t0/900)*10;
+    const ty=hovering?my:innerHeight*.5+Math.cos(t0/1100)*14;
+    const px=x; x+=(tx-x)*.12; y+=(ty-y)*.12;
+    rot+=(Math.max(-9,Math.min(9,(x-px)*.6))-rot)*.15;
+    const cx=Math.max(L/2+8,Math.min(innerWidth-L/2-8,x)), cy=Math.max(Hh/2+60,Math.min(innerHeight-Hh/2-8,y));
+    lens.style.transform=`translate(${cx-L/2}px,${cy-Hh/2}px) rotate(${rot}deg)`;
+  }
+  // crop the live page to its focus; open state eases to the whole page
+  const p=PROJECTS[active],f=panes[active].firstChild, w=lens.clientWidth,h=lens.clientHeight;
+  const goal=opening?1:(p.zoom||1.5); zoomNow[active]+=(goal-zoomNow[active])*.1;
+  const s=Math.max(w/W,h/H)*zoomNow[active], [fx,fy]=p.focus||[.5,.5];
+  let ox=w/2-fx*W*s, oy=h/2-fy*H*s; ox=Math.min(0,Math.max(w-W*s,ox)); oy=Math.min(0,Math.max(h-H*s,oy));
+  // slight pan with the cursor so the window feels like a real lookout
+  if(!opening&&hovering){ox-=(mx/innerWidth-.5)*(W*s-w)*.4; oy-=(my/innerHeight-.5)*(H*s-h)*.4;ox=Math.min(0,Math.max(w-W*s,ox));oy=Math.min(0,Math.max(h-H*s,oy))}
+  f.style.transform=`translate(${ox}px,${oy}px) scale(${s})`;
+  t0=performance.now(); requestAnimationFrame(frame);
+}
+if(CARDS)requestAnimationFrame(cardsLoop); else frame();
+</script>
+</body></html>
